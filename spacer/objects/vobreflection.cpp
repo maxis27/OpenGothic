@@ -2,6 +2,7 @@
 
 #include <Tempest/Log>
 
+#include <cassert>
 #include <zenkit/vobs/Misc.hh>
 #include <zenkit/vobs/Light.hh>
 #include <zenkit/vobs/Trigger.hh>
@@ -40,7 +41,14 @@ static const T variantCast(const Variant& v) {
       }
     }
 
+  if constexpr(std::is_same_v<T,int>) {
+    if(auto f = v.get<int>()) {
+      return *f;
+      }
+    }
+
   Tempest::Log::d("failed variant cast (", typeid(T).name(), ")");
+  assert(false);
   return T();
   }
 
@@ -60,6 +68,9 @@ VobReflection::Field& VobReflection::addProperty(std::vector<Field>& fields, std
   if constexpr(std::is_same_v<F,bool>) {
     id.slot.type = &Property::Type::Bool1;
     }
+  else if constexpr(std::is_same_v<F,int>) {
+    id.slot.type = &Property::Type::Int1;
+    }
   else if constexpr(std::is_same_v<F,float>) {
     id.slot.type = &Property::Type::Vec1;
     }
@@ -71,9 +82,6 @@ VobReflection::Field& VobReflection::addProperty(std::vector<Field>& fields, std
     }
   else if constexpr(std::is_same_v<F,zenkit::Vec3>) {
     id.slot.type = &Property::Type::Vec3;
-    }
-  else if constexpr(std::is_same_v<F,int>) {
-    id.slot.type = &Property::Type::Int1;
     }
   else if constexpr(std::is_same_v<F,std::string>) {
     id.slot.type = &Property::Type::String;
@@ -88,15 +96,15 @@ VobReflection::Field& VobReflection::addProperty(std::vector<Field>& fields, std
     id.slot.type = &Property::Type::ColorList;
     }
   else if constexpr(std::is_same_v<F,zenkit::SpriteAlignment>) {
-    id.slot.type = &Property::Type::Enum;
+    id.slot.type = &Property::Type::EnumSegmented;
     id.slot.enumValues = {"None", "Yaw", "Full"};
     }
   else if constexpr(std::is_same_v<F,zenkit::ShadowType>) {
-    id.slot.type = &Property::Type::Enum;
+    id.slot.type = &Property::Type::EnumSegmented;
     id.slot.enumValues = {"None", "Blob"};
     }
   else if constexpr(std::is_same_v<F,zenkit::AnimationType>) {
-    id.slot.type = &Property::Type::Enum;
+    id.slot.type = &Property::Type::EnumSegmented;
     id.slot.enumValues = {"None", "Wind", "Wind2"};
     }
   else if constexpr(std::is_same_v<F,zenkit::MoverMessageType>) {
@@ -104,11 +112,11 @@ VobReflection::Field& VobReflection::addProperty(std::vector<Field>& fields, std
     id.slot.enumValues = {"FixedDirect", "FixedOrder", "Next", "Previous"};
     }
   else if constexpr(std::is_same_v<F,zenkit::LightType>) {
-    id.slot.type = &Property::Type::Enum;
+    id.slot.type = &Property::Type::EnumSegmented;
     id.slot.enumValues = {"Point", "Spot"};
     }
   else if constexpr(std::is_same_v<F,zenkit::LightQuality>) {
-    id.slot.type = &Property::Type::Enum;
+    id.slot.type = &Property::Type::EnumSegmented;
     id.slot.enumValues = {"High", "Medium", "Low"};
     }
   else if constexpr(std::is_same_v<F,zenkit::MessageFilterAction>) {
@@ -120,7 +128,7 @@ VobReflection::Field& VobReflection::addProperty(std::vector<Field>& fields, std
     id.slot.enumValues = {"Undefined", "Smooth", "Linear", "Step", "Slow", "Fast"};
     }
   else if constexpr(std::is_same_v<F,zenkit::TouchCollisionType>) {
-    id.slot.type = &Property::Type::Enum;
+    id.slot.type = &Property::Type::EnumSegmented;
     id.slot.enumValues = {"None", "Box", "Point"};
     }
   else if constexpr(std::is_same_v<F,zenkit::SoundMaterialType>) {
@@ -128,7 +136,7 @@ VobReflection::Field& VobReflection::addProperty(std::vector<Field>& fields, std
     id.slot.enumValues = {"Wood", "Stone", "Metal", "Leather", "Clay", "Glass"};
     }
   else if constexpr(std::is_same_v<F,zenkit::TriggerBatchMode>) {
-    id.slot.type = &Property::Type::Enum;
+    id.slot.type = &Property::Type::EnumSegmented;
     id.slot.enumValues = {"All", "Next", "Random"};
     }
   else if constexpr(std::is_same_v<F,zenkit::MoverBehavior>) {
@@ -136,7 +144,7 @@ VobReflection::Field& VobReflection::addProperty(std::vector<Field>& fields, std
     id.slot.enumValues = {"Toggle", "Trigger control", "Open timed", "Loop", "Single keys"};
     }
   else if constexpr(std::is_same_v<F,zenkit::MoverLerpType>) {
-    id.slot.type = &Property::Type::Enum;
+    id.slot.type = &Property::Type::EnumSegmented;
     id.slot.enumValues = {"Linear", "Curve"};
     }
   else if constexpr(std::is_same_v<F,zenkit::MoverSpeedType>) {
@@ -144,11 +152,11 @@ VobReflection::Field& VobReflection::addProperty(std::vector<Field>& fields, std
     id.slot.enumValues = {"Constant", "Slow start end", "Slow start", "Slow end", "Segment slow start end", "Segment slow start", "Segment slow end"};
     }
   else if constexpr(std::is_same_v<F,zenkit::SoundMode>) {
-    id.slot.type = &Property::Type::Enum;
+    id.slot.type = &Property::Type::EnumSegmented;
     id.slot.enumValues = {"Loop", "Once", "Random"};
     }
   else if constexpr(std::is_same_v<F,zenkit::SoundTriggerVolumeType>) {
-    id.slot.type = &Property::Type::Enum;
+    id.slot.type = &Property::Type::EnumSegmented;
     id.slot.enumValues = {"Spherical", "Ellipsoidal"};
     }
   else if constexpr(std::is_same_v<F,std::shared_ptr<zenkit::Visual>>) {
@@ -250,7 +258,7 @@ void VobReflection::register_zCVob() {
   addProperty(cls.fields, "cdDyn",                 &zenkit::VirtualObject::cd_dynamic);
   addProperty(cls.fields, "staticVob",             &zenkit::VirtualObject::vob_static);
   addProperty(cls.fields, "dynShadow",             &zenkit::VirtualObject::dynamic_shadows);
-  addProperty(cls.fields, "zbias",                 &zenkit::VirtualObject::bias, 0, 2);
+  addProperty(cls.fields, "zbias",                 &zenkit::VirtualObject::bias, 0, 16);
   addProperty(cls.fields, "isAmbient",             &zenkit::VirtualObject::ambient);
   }
 
@@ -536,7 +544,7 @@ void VobReflection::register_zCVobSound() {
   addProperty(cls.fields, "obstruction",            &zenkit::VSound::obstruction);
   addProperty(cls.fields, "cone angle",             &zenkit::VSound::cone_angle);
   addProperty(cls.fields, "volume type",            &zenkit::VSound::volume_type);
-  addProperty(cls.fields, "radius",                 &zenkit::VSound::radius);
+  addProperty(cls.fields, "radius",                 &zenkit::VSound::radius, 0.f, 5000.f);
   addProperty(cls.fields, "sound name",             &zenkit::VSound::sound_name);
   }
 

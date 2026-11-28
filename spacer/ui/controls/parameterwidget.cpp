@@ -22,6 +22,8 @@
 
 #include <zenkit/vobs/VirtualObject.hh>
 
+#include <type_traits>
+
 using namespace Tempest;
 
 template<class Editor>
@@ -149,12 +151,10 @@ struct ParameterWidget::EditEnum : Base<EnumWidget> {
 struct ParameterWidget::EditColorWidget : Base<ColorWidget> {
   EditColorWidget(size_t pos, std::string_view name):Base(pos,name) {
     edit->onValueModifyed.bind(this, &EditColorWidget::commit);
-    edit->onResize  .bind(this, &EditColorWidget::adjustSize);
     }
 
   void commit(Vec4, bool commit) {
-    Variant v = argv();
-    onChanged(pos,v,commit);
+    onChanged(pos,argv(),commit);
     }
 
   Variant argv() const override {
@@ -170,11 +170,6 @@ struct ParameterWidget::EditColorWidget : Base<ColorWidget> {
     if(auto cl = v.get<zenkit::Color>()) {
       edit->setValue(*cl);
       }
-    }
-
-  void adjustSize() {
-    auto sz = UiHelper::wrapContent(*this,Vertical);
-    setSizeHint(sz,margins());
     }
   };
 
@@ -194,8 +189,14 @@ struct ParameterWidget::EditAnimationList : Base<Editor> {
       this->edit->setValue(*list);
     }
 
-  void setAnimationTiming(float fps, bool smooth) override {
-    this->edit->setTiming(fps, smooth);
+  void setDefaultColor(const zenkit::Color& color) override {
+    if constexpr(std::is_same_v<Editor, ColorListWidget>)
+      this->edit->setDefaultColor(color);
+    }
+
+  void setAnimationSmooth(bool smooth) override {
+    if constexpr(std::is_same_v<Editor, ColorListWidget>)
+      this->edit->setAsSmooth(smooth);
     }
 
   void commit(bool commit) {
@@ -245,19 +246,19 @@ struct ParameterWidget::EditMesh : Base<MeshWidget> {
     }
   };
 
-struct ParameterWidget::EditInt1    : Base<IntWidget> {
+struct ParameterWidget::EditInt1 : Base<IntWidget> {
   EditInt1(size_t pos, std::string_view name):Base(pos,name) {
     edit->onValueModifyed.bind(this, &EditInt1::commit);
     }
 
-  void commit(int32_t a,bool commit) {
+  void commit(int32_t a, bool commit) {
     Variant v;
-    v.set(float(a));
-    onChanged(pos,v,commit);
+    v.set(a);
+    onChanged(pos, v, commit);
     }
 
   Variant argv() const override {
-    return Variant(float(edit->value()));
+    return Variant(edit->value());
     }
 
   void setArgv(const Variant& v) override {
@@ -338,9 +339,11 @@ ParameterWidget* ParameterWidget::implCreateEditor(const Property::Type& type, s
     auto ret = new EditInt1(pos,name);
     return ret;
     }
-  if(&type==&Property::Type::Enum) {
+  if(&type==&Property::Type::Enum || &type==&Property::Type::EnumSegmented) {
     auto ret = new EditEnum(pos,name);
     ret->edit->setItems(enumValues);
+    if(&type==&Property::Type::EnumSegmented)
+      ret->edit->setDisplayPolicy(EnumWidget::DisplayPolicy::Segment);
     return ret;
     }
   if(&type==&Property::Type::Color) {
@@ -409,5 +412,8 @@ Variant ParameterWidget::argv() const {
 void ParameterWidget::setArgv(const Variant&) {
   }
 
-void ParameterWidget::setAnimationTiming(float, bool) {
+void ParameterWidget::setDefaultColor(const zenkit::Color&) {
+  }
+
+void ParameterWidget::setAnimationSmooth(bool) {
   }
