@@ -82,6 +82,22 @@ void write(Writer& w, const Welcome& m) {
   w.u16(m.worldId);
   }
 
+void write(Writer& w, const PlayerPortal& m) {
+  w.u8 (uint8_t(MsgType::PlayerPortal));
+  w.u32(m.playerId);
+  w.u32(m.entityId);
+  w.u16(m.world);
+  w.str(m.name, MaxWorldLength);
+  w.str(m.wayPoint, MaxWayPointLength);
+  }
+
+void write(Writer& w, const ChangeWorld& m) {
+  w.u8 (uint8_t(MsgType::ChangeWorld));
+  w.u16(m.world);
+  w.str(m.name, MaxWorldLength);
+  w.str(m.wayPoint, MaxWayPointLength);
+  }
+
 void write(Writer& w, const WorldInfo& m) {
   w.u8 (uint8_t(MsgType::WorldInfo));
   w.u16(m.world);
@@ -413,6 +429,22 @@ std::optional<Message> readWelcome(Reader& r) {
   Welcome m;
   if(!r.u32(m.playerId) || !r.str(m.worldName, MaxWorldLength) || !r.u64(m.serverTick) ||
      !r.u16(m.worldId) || m.worldId==NoWorld || !r.atEnd())
+    return std::nullopt;
+  return m;
+  }
+
+std::optional<Message> readPlayerPortal(Reader& r) {
+  PlayerPortal m;
+  if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u16(m.world) || m.world==NoWorld ||
+     !r.str(m.name, MaxWorldLength) || m.name.empty() || !r.str(m.wayPoint, MaxWayPointLength) || !r.atEnd())
+    return std::nullopt;
+  return m;
+  }
+
+std::optional<Message> readChangeWorld(Reader& r) {
+  ChangeWorld m;
+  if(!r.u16(m.world) || m.world==NoWorld || !r.str(m.name, MaxWorldLength) || m.name.empty() ||
+     !r.str(m.wayPoint, MaxWayPointLength) || !r.atEnd())
     return std::nullopt;
   return m;
   }
@@ -752,6 +784,8 @@ std::optional<Message> NetProtocol::decode(const uint8_t* data, size_t size) {
     case MsgType::PlayerStatChange: return readPlayerStatChange(r);
     case MsgType::ScriptNotice: return readScriptNotice(r);
     case MsgType::WorldInfo:    return readWorldInfo(r);
+    case MsgType::PlayerPortal: return readPlayerPortal(r);
+    case MsgType::ChangeWorld:  return readChangeWorld(r);
     }
   return std::nullopt;
   }

@@ -14,8 +14,8 @@
 //    ones are spawned, missing ones despawned, only changes bump the clients' version;
 //  - npc states reach the clients near the npcs only, intact and split into packets; unchanged npcs
 //    are repeated for NpcRepeatMs, then sent only every NpcRefreshMs; a change is sent at once;
-//  - worlds (MP-38): a world the host loads later gets a new id the clients learn; what is about a world goes only to
-//    the players in it, and nobody takes what is about a world it is not in;
+//  - worlds (MP-38, MP-31): a world the host loads later gets a new id and every client is sent there; the host takes
+//    passages only of a player's own character, and nothing a player does in a world its character is not in;
 //  - a client leaving is announced to the others.
 // Usage: NetSessionTest <port>. Exits with 0 on success.
 
@@ -703,39 +703,69 @@ void testSession(uint16_t port) {
   check(ok, "the newcomer leaves again");
 
   const auto miltenId = milten.session->playerId();
-  // worlds (MP-38): the host's first world keeps the id of Welcome, a world loaded later gets a new one
+  // worlds (MP-38, MP-31): the host's first world keeps the id of Welcome; a world it loads later gets a new one, and
+  // every player is sent there
   check(host.session->worldId()==1 && diego.session->worldId()==1 && host.session->playerWorld(diegoId)==1,
         "every player starts in the host's world");
   check(host.session->attachWorld("NEWWORLD.ZEN")==1, "the host's first world takes the id of the session");
   check(diego.session->attachWorld("NEWWORLD.ZEN")==1, "a client's world is the one of its player");
-  check(host.session->attachWorld("ADDONWORLD.ZEN")==2 && host.session->worldId()==2 &&
-        host.session->entities(1).empty(), "a world loaded later gets a new id, the old one is dropped");
-  ok = runUntil({&host,&diego,&milten}, [&]{
-    return diego.session->worldName(2)=="ADDONWORLD.ZEN" && milten.session->worldName(2)=="ADDONWORLD.ZEN";
+  check(!diego.session->takeWorldChange(), "no world change before the host has one");
+
+  // passages: a client asks the host, only with its own character in the world it is in, at most every PortalIntervalMs
+  check(!host.session->sendPortal({0, 23, 1, "ADDONWORLD.ZEN", "ADW_ENTRANCE"}), "the host asks nobody");
+  check(diego.session->sendPortal({0, 16, 1, "ADDONWORLD.ZEN", "ADW_ENTRANCE"}), "a client asks to go through a passage");
+  check(!diego.session->sendPortal({0, 16, 1, "ADDONWORLD.ZEN", "ADW_ENTRANCE"}), "a client doesn't ask again at once");
+  check(milten.session->sendPortal({0, 16, 1, "ADDONWORLD.ZEN", ""}), "a client may name another's character");
+  std::vector<NetSession::PlayerPortal> asked;
+  runUntil({&host,&diego,&milten}, [&]{
+    for(auto& p:host.session->takePortals()) asked.push_back(p);
+    return false;
     });
-  check(ok && diego.session->worldId()==1, "the clients learn the name of a new world of the host");
+  check(asked.size()==1 && asked[0].playerId==diegoId && asked[0].entityId==16 && asked[0].name=="ADDONWORLD.ZEN" &&
+        asked[0].wayPoint=="ADW_ENTRANCE", "the host gets a passage of a player's own character only");
+
+  host.session->setArrival("ADW_ENTRANCE");
+  check(host.session->attachWorld("ADDONWORLD.ZEN")==2 && host.session->worldId()==2 &&
+        host.session->entities(1).empty() && host.session->arrival(2)=="ADW_ENTRANCE",
+        "a world loaded later gets a new id, the old one is dropped");
   check(host.session->playerWorld(miltenId)==2 && host.session->avatar(miltenId)==nullptr,
         "the players' characters are spawned again in the host's new world");
-  // the clients haven't followed the host there (MP-31): what is about the new world is not theirs yet
-  milten.session->takeMobChanges();
-  diego.session->takeMobChanges();
-  host.session->setAvatar({diegoId, 21, 2, 1, 2, 3, 0});
+  std::optional<NetSession::ChangeWorld> dch, mch;
+  ok = runUntil({&host,&diego,&milten}, [&]{
+    if(!dch) dch = diego.session->takeWorldChange();
+    if(!mch) mch = milten.session->takeWorldChange();
+    return dch && mch;
+    });
+  check(ok && dch->world==2 && dch->name=="ADDONWORLD.ZEN" && dch->wayPoint=="ADW_ENTRANCE" && mch->world==2,
+        "every client is sent to the host's new world, to the passage's waypoint");
+  check(diego.session->worldId()==2 && diego.session->worldName()=="ADDONWORLD.ZEN" &&
+        diego.session->entities(1).empty() && diego.session->arrival(2)=="ADW_ENTRANCE" &&
+        !diego.session->takeWorldChange(), "a client leaves what it had of the old world behind");
+  check(!diego.session->takeJoinedWorld(), "a world change is no join");
+
+  host.session->setAvatar({diegoId, 21, 0, 1, 2, 3, 0});
   host.session->setAvatar({NetSession::HostPlayer, 23, 0, 0, 0, 0, 0});
   host.session->setEntities(2, {{60, 0, Npc, 100}});
-  host.session->setMob({2, 70, 1});
-  runUntil({&host,&diego,&milten}, [&]{ return false; });
-  check(host.session->playerWorld(diegoId)==2 && diego.session->avatar(diegoId)->world==2,
-        "the world of a character reaches every client");
-  check(diego.session->entities(1).count(60)==0 && diego.session->entities(2).empty() &&
-        diego.session->takeMobChanges().empty() && milten.session->entities(1).count(60)==0 &&
-        milten.session->takeMobChanges().empty(), "a client ignores what is about a world it is not in");
-  diego.session->sendMob(dmob); // about world 1, where the host doesn't have diego's character any more
+  ok = runUntil({&host,&diego,&milten}, [&]{
+    return diego.session->entities(2).count(60)>0 && milten.session->entities(2).count(60)>0;
+    });
+  check(ok && diego.session->avatar(diegoId)->world==2, "the clients get the new world's npcs and characters");
+  diego.session->sendMob(dmob); // about world 1, which the host has left
   hostMobs.clear();
   runUntil({&host,&diego,&milten}, [&]{
     for(auto& m:host.session->takePlayerMobs()) hostMobs.push_back(m);
     return false;
     });
   check(hostMobs.empty(), "the host ignores what a player does in a world its character is not in");
+  {
+  NetSession::PlayerState ds;
+  ds.entityId = 21;
+  ok = runUntil({&host,&diego,&milten}, [&]{
+    diego.session->sendPlayerState(ds);
+    return host.session->playerState(diegoId)!=nullptr;
+    });
+  check(ok, "the characters move on in the new world");
+  }
 
   // leaving
   milten.session.reset();

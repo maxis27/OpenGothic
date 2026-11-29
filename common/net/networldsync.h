@@ -64,6 +64,10 @@ class World;
 //    gets what they showed and played for it (the experience, a level up and its sound). Killing another player gives
 //    none;
 //  - the host sends the time of day of its world, the clients take it over (MP-12);
+//  - a player walking into a passage to another world doesn't go by itself: the host lets every player go once all of
+//    their characters are near the passage, and tells them to gather otherwise (MP-31). The host loads the world, the
+//    clients follow it (NetSession::takeWorldChange) and keep their characters as a passage does in singleplayer; the
+//    host spawns its copies of them at the passage's waypoint, with their stats;
 //  - characters of players who left are removed, all of them once the session is gone;
 //  - every world is attached to the session under a WorldId of its own (MP-38): what the world sends is about that
 //    world, what it takes is only what is about it, and only the players whose characters are in it get a copy of
@@ -79,6 +83,10 @@ namespace NetWorldSync {
   constexpr float    ItemReach      = 1000.f;
   // how far from another player's character (on the host) a mob it uses can be, cm
   constexpr float    MobReach       = 1500.f;
+  // how near the character at a passage the other players' characters must be for everybody to go (MP-31), cm
+  constexpr float    PortalGather   = 1500.f;
+  // how often the players are told to gather at a passage while somebody waits there
+  constexpr uint64_t GatherNoticeMs = 3000;
   void tick(NetSession* session, World& world);
 
   // What the sync keeps of one world from frame to frame (World::netSync); starts over with another session.
@@ -91,6 +99,10 @@ namespace NetWorldSync {
     std::map<uint32_t,uint64_t> deadSince;
     // host: the latest change of the stats of each player's character applied (PlayerStats::ack), by player
     std::map<uint32_t,uint32_t> statAcks;
+
+    // host: the players are on their way to another world (MP-31); when they were last told to gather at a passage
+    bool                        leaving      = false;
+    uint64_t                    gatherToldAt = 0;
 
     // client: the local hero, the attacks it had started (Npc::attackCount) when they were last looked at
     const Npc*                  attackHero  = nullptr;

@@ -59,13 +59,35 @@ class NetSession final {
     auto     worldName(WorldId id) const -> std::string_view;
     // A world of the game is synced with the session from now on (NetWorldSync, once for every World loaded); returns
     // its id. Host: the first world attached takes the id the session was created with (and the name it was loaded
-    // under); every later one gets a new id and becomes the host's world, and the clients learn its name. One world
-    // at a time for now: what the host kept of the previous one (entities, mobs, the players' characters) is dropped,
-    // so every player is in the new one. Client: the id of the world its player is in (worldId()).
+    // under); every later one gets a new id and becomes the host's world, and every client is sent there
+    // (ChangeWorld, with the wayPoint of setArrival). One world at a time for now: what the host kept of the previous
+    // one (entities, mobs, the players' characters) is dropped, so every player is in the new one. Client: the id of
+    // the world its player is in (worldId()).
     WorldId  attachWorld(std::string_view name);
     // The world the character of player id is in: as the host last set it (setAvatar); else, for a player not spawned
     // yet, the host's world.
     WorldId  playerWorld(PlayerId id) const;
+
+    // Passages between worlds (MP-31). A player whose character walks into one asks the host; the host decides who goes
+    // where. When the host attaches a new world, every client is sent there (ChangeWorld): one world at a time for now.
+    using PlayerPortal = NetProtocol::PlayerPortal;
+    using ChangeWorld  = NetProtocol::ChangeWorld;
+    // a client asks again at most this often while its character stays in a passage
+    static constexpr uint64_t PortalIntervalMs = 1000;
+    // Client: this player's character has walked into a passage (playerId is filled in here); false when offline, on
+    // the host, and when the last one was sent less than PortalIntervalMs ago.
+    bool     sendPortal(const PlayerPortal& p);
+    // Host: the passages the clients' characters have walked into since the last call, oldest first; only the ones
+    // with the player's own character, in the world it is in.
+    auto     takePortals() -> std::vector<PlayerPortal>;
+    // Host: the players go to wayPoint (empty: the start point) of the next world it attaches; ChangeWorld tells the
+    // clients. Ignored on a client.
+    void     setArrival(std::string_view wayPoint);
+    // Where the players arrived in world w (ChangeWorld::wayPoint), empty: at its start point or unknown.
+    auto     arrival(WorldId w) const -> std::string_view;
+    // Client: the world the host has sent this player to since the last call (worldId() is that one already), nothing
+    // when none; the game loads it and puts the hero at its wayPoint.
+    auto     takeWorldChange() -> std::optional<ChangeWorld>;
     // Client: the host's world once, right after Welcome, so the game can load it; nothing otherwise.
     auto     takeJoinedWorld() -> std::optional<std::string>;
 
@@ -299,6 +321,7 @@ class NetSession final {
       std::string                                    name;
       std::map<uint32_t,Entity>                      entities;
       std::map<uint32_t,MobState>                    mobs;
+      std::string                                    arrival;
       uint32_t                                       npcSeq    = 0;
       uint64_t                                       npcSentAt = 0;
       };
@@ -306,6 +329,12 @@ class NetSession final {
     WorldId                                          curWorld    = NetProtocol::NoWorld;
     WorldId                                          lastWorld   = NetProtocol::NoWorld;
     bool                                             curAttached = false;
+    // host: where the players go in the next world attached; client: the host's ChangeWorld not taken yet
+    std::string                                      nextArrival;
+    std::optional<ChangeWorld>                       worldChange;
+    // host: passages taken by the clients' characters not taken yet; client: when its last one was sent
+    std::vector<PlayerPortal>                        portals;
+    uint64_t                                         portalSentAt = 0;
     bool                                             worldJoined = false;
     uint64_t                                         startTime = 0;
 

@@ -140,6 +140,9 @@ class World final {
     // Spawns the default player character (PC_HERO) as a NetProxy npc, or returns the existing one.
     Npc*                 addRemotePlayer(uint32_t playerId, std::string_view name, const Tempest::Vec3& pos, float rotation);
     void                 removeRemotePlayer(uint32_t playerId);
+    // multiplayer host: the copies of the other players' characters are left out of the world before it is stored
+    // away (a world left through a passage keeps no copies, MP-31)
+    void                 removeRemotePlayers();
     bool                 isRemotePlayer(const Npc& npc) const;
     // Multiplayer: the session's id of the player whose character npc is (player() or another player's), 0 for npcs.
     uint32_t             netPlayerId(const Npc& npc) const;
@@ -198,7 +201,16 @@ class World final {
 
     void                 triggerOnStart(bool firstTime);
     void                 triggerEvent(const TriggerEvent& e);
+    // The local hero walks into a passage to another world. In multiplayer the host decides who goes (MP-31): the
+    // passage is kept for NetWorldSync (takeNetPortal) and the world is not changed here.
     void                 triggerChangeWorld(std::string_view world, std::string_view wayPoint);
+    // multiplayer: the passage the local hero has walked into since the last call, nothing when none
+    struct NetPortal final {
+      std::string world, wayPoint;
+      };
+    auto                 takeNetPortal() -> std::optional<NetPortal>;
+    // multiplayer: the game goes to wayPoint of world (the host's decision, MP-31), as a passage would in singleplayer
+    void                 netChangeWorld(std::string_view world, std::string_view wayPoint);
     void                 execTriggerEvent(const TriggerEvent& e);
     void                 enableDefTrigger(AbstractTrigger& t);
     void                 enableTicks (AbstractTrigger& t);
@@ -337,6 +349,7 @@ class World final {
     uint64_t                              netNpcsVer = uint64_t(-1);
     std::map<uint32_t,NetNpc>             netNpcMotion;
     std::unique_ptr<NetWorldSync::State>  netSyncState;
+    std::optional<NetPortal>              netPortal;
 
     std::unique_ptr<DynamicWorld>         wdynamic;
     std::unique_ptr<WorldView>            wview;
