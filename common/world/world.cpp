@@ -19,6 +19,7 @@
 #include "game/globaleffects.h"
 #include "game/serialize.h"
 #include "utils/string_frm.h"
+#include "net/netsession.h"
 #include "gothic.h"
 #include "focus.h"
 #include "resources.h"
@@ -708,6 +709,27 @@ bool World::isRemotePlayer(const Npc& npc) const {
   return false;
   }
 
+uint32_t World::netPlayerId(const Npc& npc) const {
+  auto session = Gothic::inst().netSession();
+  if(session==nullptr)
+    return 0;
+  if(&npc==npcPlayer)
+    return session->playerId();
+  for(auto& r:remotePl)
+    if(r.npc==&npc)
+      return r.playerId;
+  return 0;
+  }
+
+Npc* World::netPlayer(uint32_t playerId) const {
+  auto session = Gothic::inst().netSession();
+  if(session==nullptr || playerId==0)
+    return nullptr;
+  if(playerId==session->playerId())
+    return npcPlayer;
+  return remotePlayer(playerId);
+  }
+
 Npc* World::nearestPlayer(const Npc& npc, bool preferUp) const {
   Npc*  ret    = nullptr;
   float dist   = 0;
@@ -736,6 +758,15 @@ void World::addNetHit(const NetProtocol::Hit& hit) {
 
 auto World::takeNetHits() -> std::vector<NetProtocol::Hit> {
   return std::exchange(netHits, {});
+  }
+
+void World::addNetNotice(uint32_t playerId, NetProtocol::ScriptNotice notice) {
+  if(netNotices.size()<MaxNetHits)
+    netNotices.emplace_back(playerId, std::move(notice));
+  }
+
+auto World::takeNetNotices() -> std::vector<std::pair<uint32_t,NetProtocol::ScriptNotice>> {
+  return std::exchange(netNotices, {});
   }
 
 void World::addNetStatShift(const NetProtocol::Stats& before, const NetProtocol::Stats& after) {

@@ -146,6 +146,14 @@ class NetSession final {
     // entityId may name the character it had before a respawn).
     auto     takeStatChanges() -> std::vector<PlayerStatChange>;
 
+    // What the host's scripts showed or played for the character of a player (MP-30): the experience for a kill, a
+    // level up.
+    using ScriptNotice = NetProtocol::ScriptNotice;
+    // Host: sends notice to player pid. Ignored on a client, for the host itself and for players not in the session.
+    void     sendNotice(PlayerId pid, const ScriptNotice& notice);
+    // Client: the notices received from the host since the last call, oldest first.
+    auto     takeNotices() -> std::vector<ScriptNotice>;
+
     // Time of day in the host's world (gtime::toInt()): the host owns the clock, the clients follow.
     // at most this often the host sends its time while the clock runs normally
     static constexpr uint64_t WorldTimeIntervalMs = 1000;
@@ -292,6 +300,7 @@ class NetSession final {
     std::vector<MobState>                            mobChanges;
     std::vector<PlayerMob>                           mobEvents;
     std::vector<MobTaken>                            mobAnswers;
+    std::vector<ScriptNotice>                        notices;
     // host: what each client has been sent of each npc; client: the npc states not taken yet
     struct NpcSent {
       NpcState st;

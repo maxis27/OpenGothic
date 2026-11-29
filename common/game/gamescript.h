@@ -209,6 +209,9 @@ class GameScript final {
 
     void  initCommon();
     void  initSettings();
+    void  initNetXp();
+    void  netGiveXp(int32_t xp);
+    void  netMagicHurtNpc(std::shared_ptr<zenkit::INpc> slf, std::shared_ptr<zenkit::INpc> oth, int32_t damage);
     void  loadDialogOU();
 
     Item* findItem(zenkit::IItem* handle);
@@ -478,6 +481,12 @@ class GameScript final {
     zenkit::DaedalusSymbol*                                     itMi_Gold = nullptr;
     zenkit::DaedalusSymbol*                                     ItKE_lockpick = nullptr;
     zenkit::DaedalusSymbol*                                     B_RefreshAtInsert = nullptr;
+    // multiplayer host: B_GivePlayerXP (G1: B_GiveXP) and B_MagicHurtNpc, overridden to give the experience for a kill
+    // to the player who made it (MP-30); the killer and victim of the B_MagicHurtNpc running, if one is
+    zenkit::DaedalusSymbol*                                     netGiveXpFn = nullptr;
+    zenkit::DaedalusSymbol*                                     netMagicHurtFn = nullptr;
+    Npc*                                                        netMagicKiller = nullptr;
+    Npc*                                                        netMagicVictim = nullptr;
     float                                                       tradeValMult = 0.3f;
     zenkit::DaedalusSymbol*                                     spellFxInstanceNames = nullptr;
     zenkit::DaedalusSymbol*                                     spellFxAniLetters = nullptr;

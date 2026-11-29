@@ -346,6 +346,18 @@ auto NetSession::takeMobAnswers() -> std::vector<MobTaken> {
   return std::exchange(mobAnswers, {});
   }
 
+void NetSession::sendNotice(PlayerId pid, const ScriptNotice& notice) {
+  if(!server || st!=State::Online || notice.text.empty())
+    return;
+  for(auto& [peer,id]:peers)
+    if(id==pid && pid!=NoPlayer)
+      send(peer, notice);
+  }
+
+auto NetSession::takeNotices() -> std::vector<ScriptNotice> {
+  return std::exchange(notices, {});
+  }
+
 void NetSession::sendHit(const Hit& h) {
   if(!server || st!=State::Online || h.target==0)
     return;
@@ -520,6 +532,7 @@ void NetSession::clearWorld() {
   mobChanges.clear();
   mobEvents.clear();
   mobAnswers.clear();
+  notices.clear();
   }
 
 void NetSession::forgetPlayer(PlayerId id) {
@@ -801,6 +814,11 @@ void NetSession::clientEvent(const NetTransport::Event& e) {
   if(auto m = std::get_if<MobTaken>(&*msg)) {
     if(st==State::Online && mobAnswers.size()<MaxPending)
       mobAnswers.push_back(*m);
+    return;
+    }
+  if(auto m = std::get_if<ScriptNotice>(&*msg)) {
+    if(st==State::Online && notices.size()<MaxPending)
+      notices.push_back(*m);
     return;
     }
   if(auto m = std::get_if<Hit>(&*msg)) {

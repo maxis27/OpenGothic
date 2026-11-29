@@ -474,6 +474,10 @@ class Npc final {
     void      setNetStats(const NetProtocol::Stats& s);
     // multiplayer: the character of a player (the local hero or another player's), not an npc
     bool      isNetPlayer() const;
+    // multiplayer host: the player (NetSession::PlayerId) whose character summoned this npc, 0: nobody's; the
+    // experience for its kills is that player's (MP-30)
+    uint32_t  netOwner() const { return netOwnerId; }
+    void      setNetOwner(uint32_t playerId) { netOwnerId = playerId; }
     bool      isTargetableBySpell(TargetType t) const;
 
     void      emitSoundEffect(std::string_view sound, float range, bool freeSlot);
@@ -682,6 +686,7 @@ class Npc final {
     uint64_t                       outWaitTime=0;
 
     uint64_t                       aiOutputBarrier=0;
+    uint32_t                       netOwnerId=0;
     NpcProcessPolicy               aiPolicy=NpcProcessPolicy::AiNormal;
     AiState                        aiState;
     ScriptFn                       aiPrevState;

@@ -140,6 +140,10 @@ class World final {
     Npc*                 addRemotePlayer(uint32_t playerId, std::string_view name, const Tempest::Vec3& pos, float rotation);
     void                 removeRemotePlayer(uint32_t playerId);
     bool                 isRemotePlayer(const Npc& npc) const;
+    // Multiplayer: the session's id of the player whose character npc is (player() or another player's), 0 for npcs.
+    uint32_t             netPlayerId(const Npc& npc) const;
+    // Multiplayer: the character of player playerId in this world, nullptr when it has none.
+    Npc*                 netPlayer(uint32_t playerId) const;
     // The player character nearest to npc: player() or, in multiplayer, another player's character (MP-21).
     // With preferUp a player who is down is taken only when every player is down. nullptr: no player.
     Npc*                 nearestPlayer(const Npc& npc, bool preferUp) const;
@@ -165,6 +169,10 @@ class World final {
     static constexpr size_t MaxNetHits = 256;
     void                 addNetHit(const NetProtocol::Hit& hit);
     auto                 takeNetHits() -> std::vector<NetProtocol::Hit>;
+    // Multiplayer host: what its scripts showed or played for the character of another player (MP-30), for
+    // NetWorldSync to send to that player; kept until taken, at most MaxNetHits of them.
+    void                 addNetNotice(uint32_t playerId, NetProtocol::ScriptNotice notice);
+    auto                 takeNetNotices() -> std::vector<std::pair<uint32_t,NetProtocol::ScriptNotice>>;
     // Multiplayer client: what putting items on and taking them off has changed in the stats of the local hero since
     // the last call (Inventory::setSlot). The host's copy of the hero equips the same items and gets the same change
     // on its own (MP-23), so NetWorldSync leaves it out of what the hero's world reports (MP-29).
@@ -317,6 +325,7 @@ class World final {
     Npc*                                  npcPlayer=nullptr;
     std::vector<RemotePlayer>             remotePl;
     std::vector<NetProtocol::Hit>         netHits;
+    std::vector<std::pair<uint32_t,NetProtocol::ScriptNotice>> netNotices;
     NetProtocol::Stats                    netStatShift;
     std::vector<NetProtocol::PlayerItem>  netItemEvents;
     std::vector<NetProtocol::PlayerMob>   netMobEvents;

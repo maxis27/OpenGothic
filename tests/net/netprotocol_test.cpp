@@ -393,6 +393,20 @@ void testEncoding() {
   auto noInstTaken = encode(MobTaken{7, 0, 10, 0});
   check(!decode(noInstTaken.data(), noInstTaken.size()), "MobTaken without item is refused");
 
+  using Notice = ScriptNotice;
+  auto xp = roundTrip(Notice{Notice::Kind::Print, "Experience + 40", "FONT_OLD_10_WHITE.TGA", -1, 55, 2}, s);
+  check(xp!=nullptr && xp->kind==Notice::Kind::Print && xp->text=="Experience + 40" && xp->font=="FONT_OLD_10_WHITE.TGA" &&
+        xp->x==-1 && xp->y==55 && xp->time==2, "ScriptNotice print round trip");
+  auto snd = roundTrip(Notice{Notice::Kind::Sound, "LEVELUP"}, s);
+  check(snd!=nullptr && snd->kind==Notice::Kind::Sound && snd->text=="LEVELUP", "ScriptNotice sound round trip");
+  auto noText = encode(Notice{Notice::Kind::Print, ""});
+  check(!decode(noText.data(), noText.size()), "ScriptNotice without text is refused");
+  auto badKind = encode(Notice{Notice::Kind::Sound, "LEVELUP"});
+  badKind[1] = 7;
+  check(!decode(badKind.data(), badKind.size()), "ScriptNotice of an unknown kind is refused");
+  auto cutNotice = encode(Notice{Notice::Kind::Sound, "LEVELUP"});
+  check(!decode(cutNotice.data(), cutNotice.size()-1), "truncated ScriptNotice is refused");
+
   auto yes = roundTrip(ItemTaken{22, true}, s);
   check(yes!=nullptr && yes->item==22 && yes->granted, "ItemTaken round trip");
   auto no = roundTrip(ItemTaken{22, false}, s);

@@ -1170,6 +1170,11 @@ bool Gothic::playvideoex(std::string_view name, bool, bool) {
   }
 
 bool Gothic::printscreen(std::string_view msg, int posx, int posy, std::string_view font, int timesec) {
+  if(scriptCapture!=nullptr) {
+    if(!msg.empty())
+      scriptCapture->push_back({NetProtocol::ScriptNotice::Kind::Print, std::string(msg), std::string(font), posx, posy, timesec});
+    return false;
+    }
   onPrintScreen(msg,posx,posy,timesec,Resources::font(font, Resources::FontType::Normal, 1));
   return false;
   }
