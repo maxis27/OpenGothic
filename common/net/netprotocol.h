@@ -20,7 +20,7 @@
 namespace NetProtocol {
 
   // bump on every incompatible change of any message
-  constexpr uint16_t Version = 16;
+  constexpr uint16_t Version = 17;
   // "OGMP", identifies OpenGothic multiplayer traffic
   constexpr uint32_t Magic   = 0x504D474F;
 
@@ -57,6 +57,8 @@ namespace NetProtocol {
     MobState     = 18,
     PlayerMob    = 19,
     MobTaken     = 20,
+    PlayerStats  = 21,
+    PlayerStatChange = 22,
     };
 
   enum class RejectReason : uint8_t {
@@ -296,7 +298,8 @@ namespace NetProtocol {
   //    for everyone (DespawnEntity) when it was granted. Until then the player holds the item aside;
   //  - Drop has the server put the item down where the player dropped it, and spawn it for everyone (SpawnEntity);
   //  - Use changes nothing on the ground: the item's effect (its script) runs only for the player's own character,
-  //    the copies play the animation and take the change of hit points over.
+  //    the copies play the animation; what the effect did to the character's stats reaches the server with
+  //    PlayerStatChange and everybody with PlayerStats (MP-29).
   struct PlayerItem {
     enum Flag : uint8_t {
       Animated = 1<<0, // Drop: the character plays the drop animation (not when a weapon falls from its hand)
@@ -311,8 +314,6 @@ namespace NetProtocol {
     uint32_t    count    = 0;   // Take, Drop: how many, 1..MaxItemCount; Use: 1
     float       x = 0, y = 0, z = 0; // Take: where the item lies; Drop: where it is dropped
     ItemAxes    axes     = IdentityAxes; // Drop: orientation of the dropped item
-    int32_t     hp       = 0;   // Use: change of the character's hit points by the item's effect
-    int32_t     hpMax    = 0;   // Use: change of its maximum hit points
     uint8_t     flags    = 0;   // Flag
     };
 
@@ -428,9 +429,54 @@ namespace NetProtocol {
     uint32_t    granted  = 0;   // 0..count
     };
 
+  // Stats of the players' characters (MP-29)
+  constexpr size_t StatAttributes = 8; // ATR_HITPOINTS..ATR_REGENERATEMANA (C_NPC.attribute)
+  constexpr size_t StatProtections = 8; // C_NPC.protection, by damage type
+  constexpr size_t StatHitChances = 5; // C_NPC.hitchance: unused, one-handed, two-handed, bow, crossbow
+
+  // what makes a character strong: its attributes (hit points, mana, strength, dexterity, regeneration and their
+  // maximums), protection, the skill with its weapons and its progress (level, experience, learning points). Absolute
+  // values in PlayerStats, changes in PlayerStatChange.
+  struct Stats {
+    std::array<int32_t,StatAttributes>  attributes = {};
+    std::array<int32_t,StatProtections> protection = {};
+    std::array<int32_t,StatHitChances>  hitChance  = {};
+    int32_t     level   = 0;
+    int32_t     exp     = 0;
+    int32_t     expNext = 0;
+    int32_t     lp      = 0;
+
+    bool operator == (const Stats& o) const = default;
+    };
+
+  // server -> client, reliable: the stats of a player's character in the server's world (MP-29). The server owns
+  // them: it deals the damage, regenerates hit points and mana, gives the experience and applies what the players
+  // report with PlayerStatChange. Sent whenever they change (or ack does), and to a newcomer right after Welcome for
+  // every player. Every client takes them over: for its own character on top of the changes the server hasn't
+  // applied yet (after ack), for the copies of the others as they are.
+  struct PlayerStats {
+    uint32_t    playerId = 0;
+    uint32_t    entityId = 0;   // the character (PlayerSpawn::entityId)
+    uint32_t    ack      = 0;   // PlayerStatChange::seq of the latest change of this player applied, 0: none yet
+    Stats       stats;
+
+    bool operator == (const PlayerStats& o) const = default;
+    };
+
+  // player -> server, reliable: the player's own world has changed the stats of its character by delta: an item's
+  // effect (a potion, a ring or amulet put on or taken off), a fall, the mana of a spell (MP-29). The server applies the
+  // change to its own copy of the character and answers with PlayerStats; until then the player keeps it on top of the
+  // server's stats. seq grows with every change of one player, never 0.
+  struct PlayerStatChange {
+    uint32_t    playerId = 0;
+    uint32_t    entityId = 0;   // the character (PlayerSpawn::entityId)
+    uint32_t    seq      = 0;
+    Stats       delta;
+    };
+
   using Message = std::variant<Hello,Welcome,Reject,Chat,PlayerJoined,PlayerLeft,PlayerSpawn,PlayerState,WorldTime,
                                PlayerAttack,Hit,SpawnEntity,DespawnEntity,NpcStates,PlayerItem,ItemTaken,
-                               PlayerInventory,MobState,PlayerMob,MobTaken>;
+                               PlayerInventory,MobState,PlayerMob,MobTaken,PlayerStats,PlayerStatChange>;
 
   std::vector<uint8_t> encode(const Message& msg);
   // Returns nothing for truncated, oversized or unknown packets.

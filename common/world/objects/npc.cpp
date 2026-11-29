@@ -2042,7 +2042,7 @@ void Npc::takeDamage(Npc &other, const Bullet* b) {
     } else {
     if(invent.activeWeapon()!=nullptr)
       visual.emitBlockEffect(*this,other);
-    reportNetHit(other,attribute(ATR_HITPOINTS),NetProtocol::Hit::Blocked);
+    reportNetHit(&other,attribute(ATR_HITPOINTS),NetProtocol::Hit::Blocked);
     }
   }
 
@@ -2144,7 +2144,7 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
     implFaiWait(0);
     checkHealth(false,HS_NoSound);
     }
-  reportNetHit(other,hpBefore,netFlags,isSpell ? splId : -1);
+  reportNetHit(&other,hpBefore,netFlags,isSpell ? splId : -1);
   }
 
 void Npc::takeNetHit(Npc* other, const NetProtocol::Hit& hit) {
@@ -2226,15 +2226,13 @@ void Npc::netRespawn(const Vec3& pos, float rotation) {
   updateTransform();
   }
 
-void Npc::onItemUsed(size_t cls, int32_t hp, int32_t hpMax) {
+void Npc::onItemUsed(size_t cls) {
   if(!isPlayer() || !Gothic::inst().isMultiplayer())
     return;
   NetProtocol::PlayerItem e;
   e.move     = NetProtocol::ItemMove::Use;
   e.instance = uint32_t(cls);
   e.count    = 1;
-  e.hp       = hp;
-  e.hpMax    = hpMax;
   owner.addNetItemEvent(e);
   }
 
@@ -2250,12 +2248,9 @@ void Npc::netDropItemAnim() {
   setAnim(Anim::ItmDrop);
   }
 
-bool Npc::netUseItem(size_t cls, int32_t hp, int32_t hpMax) {
+bool Npc::netUseItem(size_t cls) {
   if(isDown())
     return false;
-  auto& atr = hnpc->attribute;
-  atr[ATR_HITPOINTSMAX] = std::max(atr[ATR_HITPOINTSMAX]+hpMax, 1);
-  atr[ATR_HITPOINTS]    = std::clamp(atr[ATR_HITPOINTS]+hp, 1, atr[ATR_HITPOINTSMAX]); // only the host's Hit kills
 
   // the copy has its player's items (MP-23), but the player may have used the last one up by now: it is given to it
   // for the animation, which uses it up, and the next inventory of the player puts the count right
@@ -2350,6 +2345,34 @@ void Npc::netPlayAnims(const std::vector<std::string>& was, const std::vector<st
     }
   }
 
+void Npc::netStats(NetProtocol::Stats& out) const {
+  for(size_t i=0; i<out.attributes.size(); ++i)
+    out.attributes[i] = hnpc->attribute[i];
+  for(size_t i=0; i<out.protection.size(); ++i)
+    out.protection[i] = hnpc->protection[i];
+  for(size_t i=0; i<out.hitChance.size(); ++i)
+    out.hitChance[i] = hnpc->hitchance[i];
+  out.level   = hnpc->level;
+  out.exp     = hnpc->exp;
+  out.expNext = hnpc->exp_next;
+  out.lp      = hnpc->lp;
+  }
+
+void Npc::setNetStats(const NetProtocol::Stats& s) {
+  if(s.attributes[ATR_HITPOINTS]<attribute(ATR_HITPOINTS))
+    invent.invalidateCond(*this);
+  for(size_t i=0; i<s.attributes.size(); ++i)
+    hnpc->attribute[i] = s.attributes[i];
+  for(size_t i=0; i<s.protection.size(); ++i)
+    hnpc->protection[i] = s.protection[i];
+  for(size_t i=0; i<s.hitChance.size(); ++i)
+    hnpc->hitchance[i] = s.hitChance[i];
+  hnpc->level    = s.level;
+  hnpc->exp      = s.exp;
+  hnpc->exp_next = s.expNext;
+  hnpc->lp       = s.lp;
+  }
+
 bool Npc::isNetPlayer() const {
   // not every NetProxy npc: on a client the npcs of the host's world are NetProxy too (MP-19)
   return Gothic::inst().isMultiplayer() && isAnyPlayer();
@@ -2360,7 +2383,7 @@ bool Npc::isNetHit(const Npc& other) {
   return Gothic::inst().isNetClient() && ids.id(*this) && ids.id(other);
   }
 
-void Npc::reportNetHit(Npc& other, int32_t hpBefore, uint8_t flags, int32_t splId) {
+void Npc::reportNetHit(Npc* other, int32_t hpBefore, uint8_t flags, int32_t splId) {
   auto&             ids = owner.netEntities();
   const NetEntityId id  = ids.id(*this);
   if(!id || Gothic::inst().isNetClient())
@@ -2370,7 +2393,7 @@ void Npc::reportNetHit(Npc& other, int32_t hpBefore, uint8_t flags, int32_t splI
     flags = uint8_t(flags | NetProtocol::Hit::Dead);
   else if(isUnconscious())
     flags = uint8_t(flags | NetProtocol::Hit::Unconscious);
-  hit.attacker = ids.id(other).value;
+  hit.attacker = other!=nullptr ? ids.id(*other).value : 0;
   hit.target   = id.value;
   hit.hp       = std::max(attribute(ATR_HITPOINTS),0);
   hit.damage   = std::max(hpBefore-hit.hp,0);
@@ -2582,16 +2605,25 @@ void Npc::tick(uint64_t dt) {
 
   assert(go2.flag!=GoToHint::GT_Enemy && go2.flag!=GoToHint::GT_EnemyG);
 
-  // NetProxy: hit points and death come from the network (Npc::takeNetHit), not from this world
-  if(aiPolicy!=NpcProcessPolicy::NetProxy) {
-    if(!isDead()) {
+  // NetProxy: hit points and death come from the network (Npc::takeNetHit), not from this world; except for the
+  // host's copies of the other players' characters: the host owns their stats (MP-29)
+  const bool netHost = Gothic::inst().isMultiplayer() && !Gothic::inst().isNetClient();
+  if(aiPolicy!=NpcProcessPolicy::NetProxy || netHost) {
+    // a client's own hero doesn't regenerate either: the host's copy does, and the client takes its stats over
+    const bool regen = !isDead() && !(isPlayer() && Gothic::inst().isNetClient());
+    if(regen) {
       tickRegen(hnpc->attribute[ATR_HITPOINTS],hnpc->attribute[ATR_HITPOINTSMAX],
                 hnpc->attribute[ATR_REGENERATEHP],dt);
       tickRegen(hnpc->attribute[ATR_MANA],hnpc->attribute[ATR_MANAMAX],
                 hnpc->attribute[ATR_REGENERATEMANA],dt);
       }
     // npc could be killed by script e.g. swampdrone explosion
+    const int32_t hpBefore = hnpc->attribute[ATR_HITPOINTS];
+    const bool    wasDown  = isDown();
     checkHealth(false,HS_NoSound);
+    // in multiplayer the clients learn it from the host, like a death by a blow (takeDamage)
+    if(netHost && !wasDown && isDown())
+      reportNetHit(lastHit,hpBefore,0);
     }
 
   tickAnimationTags();
@@ -4165,7 +4197,7 @@ bool Npc::finishingMove() {
     currentTarget->hnpc->attribute[ATR_HITPOINTS] = 0;
     currentTarget->onNoHealth();
     owner.sendPassivePerc(*this,*this,*currentTarget,PERC_ASSESSMURDER);
-    currentTarget->reportNetHit(*this,hp,0);
+    currentTarget->reportNetHit(this,hp,0);
     return true;
     }
   return false;

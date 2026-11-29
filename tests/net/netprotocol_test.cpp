@@ -241,6 +241,44 @@ void testEncoding() {
   auto cutItem = encode(item);
   check(!decode(cutItem.data(), cutItem.size()-1), "truncated SpawnEntity of an item is refused");
 
+  {
+  // stats of a player's character (MP-29)
+  PlayerStats st;
+  st.playerId = 2; st.entityId = 5; st.ack = 41;
+  st.stats.attributes = {30, 40, 5, 10, 20, 15, 0, 0};
+  st.stats.protection = {0, -1, 25, 25, 10, 0, 0, 0};
+  st.stats.hitChance  = {0, 30, 10, 20, 0};
+  st.stats.level = 3; st.stats.exp = 1200; st.stats.expNext = 1500; st.stats.lp = 10;
+  auto sr = roundTrip(st, s);
+  check(sr!=nullptr && *sr==st, "PlayerStats round trip");
+  auto refusedStats = [&](PlayerStats m, const char* what) {
+    auto pkg = encode(m);
+    check(!decode(pkg.data(), pkg.size()), what);
+    };
+  auto bs = st; bs.entityId = 0;            refusedStats(bs, "PlayerStats without character is refused");
+  bs = st; bs.stats.attributes[0] = -1;     refusedStats(bs, "PlayerStats with negative hit points is refused");
+  bs = st; bs.stats.attributes[0] = 41;     refusedStats(bs, "PlayerStats with hit points above the maximum is refused");
+  bs = st; bs.stats.attributes = {0,0,0,0,0,0,0,0}; refusedStats(bs, "PlayerStats with no maximum hit points is refused");
+  bs = st; bs.stats.attributes[0] = 0;
+  check(roundTrip(bs, s)!=nullptr, "PlayerStats of a character at 0 hit points round trip");
+
+  PlayerStatChange ch;
+  ch.playerId = 2; ch.entityId = 5; ch.seq = 42;
+  ch.delta.attributes[0] = -12; ch.delta.attributes[4] = 3; ch.delta.protection[2] = 15; ch.delta.lp = -5;
+  auto cr = roundTrip(ch, s);
+  check(cr!=nullptr && cr->playerId==2 && cr->entityId==5 && cr->seq==42 && cr->delta==ch.delta,
+        "PlayerStatChange round trip with negative changes");
+  auto bc = ch; bc.seq = 0;
+  auto pkg = encode(bc);
+  check(!decode(pkg.data(), pkg.size()), "PlayerStatChange without seq is refused");
+  bc = ch; bc.entityId = 0;
+  pkg = encode(bc);
+  check(!decode(pkg.data(), pkg.size()), "PlayerStatChange without character is refused");
+  pkg = encode(ch);
+  pkg.pop_back();
+  check(!decode(pkg.data(), pkg.size()), "truncated PlayerStatChange is refused");
+  }
+
   PlayerItem take;
   take.playerId = 2; take.entityId = 5; take.time = 900; take.move = ItemMove::Take;
   take.item = 22; take.instance = 0x777; take.count = 50; take.x = 1; take.y = 2; take.z = 3;
@@ -254,9 +292,9 @@ void testEncoding() {
   check(dr!=nullptr && dr->move==ItemMove::Drop && dr->item==0 && dr->count==3 && dr->axes==drop.axes &&
         dr->flags==PlayerItem::Animated, "PlayerItem Drop round trip");
   PlayerItem use;
-  use.entityId = 5; use.move = ItemMove::Use; use.instance = 0x779; use.count = 1; use.hp = 50; use.hpMax = -2;
+  use.entityId = 5; use.move = ItemMove::Use; use.instance = 0x779; use.count = 1;
   auto us = roundTrip(use, s);
-  check(us!=nullptr && us->move==ItemMove::Use && us->hp==50 && us->hpMax==-2, "PlayerItem Use round trip");
+  check(us!=nullptr && us->move==ItemMove::Use && us->instance==0x779 && us->count==1, "PlayerItem Use round trip");
   auto refused = [&](PlayerItem m, const char* what) {
     auto pkg = encode(m);
     check(!decode(pkg.data(), pkg.size()), what);
@@ -268,7 +306,6 @@ void testEncoding() {
   bad = drop; bad.count = 0;             refused(bad, "PlayerItem Drop of nothing is refused");
   bad = drop; bad.count = MaxItemCount+1; refused(bad, "PlayerItem Drop of too many is refused");
   bad = use;  bad.count = 2;             refused(bad, "PlayerItem Use of two is refused");
-  bad = drop; bad.hp = 5;                refused(bad, "PlayerItem Drop with hit points is refused");
   bad = take; bad.flags = PlayerItem::Animated; refused(bad, "PlayerItem Take with a Drop flag is refused");
   bad = drop; bad.flags = 1<<1;          refused(bad, "PlayerItem with unknown flags is refused");
   bad = drop; bad.axes[0] = std::nanf(""); refused(bad, "PlayerItem with NaN axes is refused");

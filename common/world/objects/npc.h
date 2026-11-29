@@ -19,7 +19,7 @@
 
 #include <zenkit/addon/daedalus.hh>
 
-namespace NetProtocol { struct Hit; enum class MobMove : uint8_t; }
+namespace NetProtocol { struct Hit; struct Stats; enum class MobMove : uint8_t; }
 
 class Interactive;
 class WayPoint;
@@ -460,15 +460,18 @@ class Npc final {
     // multiplayer client: the npc plays the animations the host's copy plays (MP-20), now after was. An animation
     // drawing or putting away a weapon is played by drawWeaponMelee and the like, which put the weapon in hand too.
     void      netPlayAnims(const std::vector<std::string>& was, const std::vector<std::string>& now, BodyState bs);
-    // an item of the inventory was used (eaten, drunk, read) and changed the hit points by hp and the maximum by
-    // hpMax; in multiplayer the local hero's use is sent to the other players (MP-22)
-    void      onItemUsed(size_t cls, int32_t hp, int32_t hpMax);
+    // an item of the inventory was used (eaten, drunk, read); in multiplayer the local hero's use is sent to the
+    // other players (MP-22)
+    void      onItemUsed(size_t cls);
     // multiplayer: another player's character plays what its player did with an item (MP-22): picks up the item
     // lying at at, drops one, uses item cls (the item's effect runs only for the player's own character: the copy
-    // plays the animation and takes the change of hit points over, see onItemUsed)
+    // plays the animation, the stats come from the host, MP-29)
     void      netTakeItemAnim(const Tempest::Vec3& at);
     void      netDropItemAnim();
-    bool      netUseItem(size_t cls, int32_t hp, int32_t hpMax);
+    bool      netUseItem(size_t cls);
+    // multiplayer: the stats of the character the host owns and sends (NetProtocol::Stats, MP-29)
+    void      netStats(NetProtocol::Stats& out) const;
+    void      setNetStats(const NetProtocol::Stats& s);
     // multiplayer: the character of a player (the local hero or another player's), not an npc
     bool      isNetPlayer() const;
     bool      isTargetableBySpell(TargetType t) const;
@@ -587,8 +590,8 @@ class Npc final {
     // multiplayer client: between characters with a network id only the host deals damage;
     // the ones only this client has (npcs until MP-19) still hurt locally
     bool      isNetHit(const Npc& other);
-    // multiplayer host: a hit on this character, for the clients (World::addNetHit)
-    void      reportNetHit(Npc& other, int32_t hpBefore, uint8_t flags, int32_t splId = -1);
+    // multiplayer host: a hit on this character, for the clients (World::addNetHit); other: the attacker, if any
+    void      reportNetHit(Npc* other, int32_t hpBefore, uint8_t flags, int32_t splId = -1);
 
     void      dropTorch(bool burnout = false);
 

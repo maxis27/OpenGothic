@@ -738,6 +738,24 @@ auto World::takeNetHits() -> std::vector<NetProtocol::Hit> {
   return std::exchange(netHits, {});
   }
 
+void World::addNetStatShift(const NetProtocol::Stats& before, const NetProtocol::Stats& after) {
+  auto add = [](auto& to, const auto& b, const auto& a) {
+    for(size_t i=0; i<to.size(); ++i)
+      to[i] += a[i]-b[i];
+    };
+  add(netStatShift.attributes, before.attributes, after.attributes);
+  add(netStatShift.protection, before.protection, after.protection);
+  add(netStatShift.hitChance,  before.hitChance,  after.hitChance);
+  netStatShift.level   += after.level   - before.level;
+  netStatShift.exp     += after.exp     - before.exp;
+  netStatShift.expNext += after.expNext - before.expNext;
+  netStatShift.lp      += after.lp      - before.lp;
+  }
+
+auto World::takeNetStatShift() -> NetProtocol::Stats {
+  return std::exchange(netStatShift, {});
+  }
+
 Item *World::addItem(size_t itemInstance, std::string_view at) {
   if(Gothic::inst().isNetClient())
     return nullptr; // Wld_InsertItem of the world's startup and all later ones: the host has these items (MP-22)

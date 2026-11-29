@@ -227,8 +227,6 @@ void write(Writer& w, const PlayerItem& m) {
   w.f32(m.z);
   for(float f:m.axes)
     w.f32(f);
-  w.u32(uint32_t(m.hp));
-  w.u32(uint32_t(m.hpMax));
   w.u8 (m.flags);
   }
 
@@ -292,6 +290,75 @@ void write(Writer& w, const MobTaken& m) {
   w.u32(m.instance);
   w.u32(m.count);
   w.u32(m.granted);
+  }
+
+void writeStats(Writer& w, const Stats& s) {
+  for(auto v:s.attributes)
+    w.u32(uint32_t(v));
+  for(auto v:s.protection)
+    w.u32(uint32_t(v));
+  for(auto v:s.hitChance)
+    w.u32(uint32_t(v));
+  w.u32(uint32_t(s.level));
+  w.u32(uint32_t(s.exp));
+  w.u32(uint32_t(s.expNext));
+  w.u32(uint32_t(s.lp));
+  }
+
+void write(Writer& w, const PlayerStats& m) {
+  w.u8 (uint8_t(MsgType::PlayerStats));
+  w.u32(m.playerId);
+  w.u32(m.entityId);
+  w.u32(m.ack);
+  writeStats(w, m.stats);
+  }
+
+void write(Writer& w, const PlayerStatChange& m) {
+  w.u8 (uint8_t(MsgType::PlayerStatChange));
+  w.u32(m.playerId);
+  w.u32(m.entityId);
+  w.u32(m.seq);
+  writeStats(w, m.delta);
+  }
+
+bool readI32(Reader& r, int32_t& v) {
+  uint32_t x = 0;
+  if(!r.u32(x))
+    return false;
+  v = int32_t(x);
+  return true;
+  }
+
+bool readStats(Reader& r, Stats& s) {
+  for(auto& v:s.attributes)
+    if(!readI32(r, v))
+      return false;
+  for(auto& v:s.protection)
+    if(!readI32(r, v))
+      return false;
+  for(auto& v:s.hitChance)
+    if(!readI32(r, v))
+      return false;
+  return readI32(r, s.level) && readI32(r, s.exp) && readI32(r, s.expNext) && readI32(r, s.lp);
+  }
+
+std::optional<Message> readPlayerStats(Reader& r) {
+  PlayerStats m;
+  if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u32(m.ack) || !readStats(r, m.stats) || !r.atEnd())
+    return std::nullopt;
+  // hit points: as many as the character has, at least one for its maximum
+  auto& a = m.stats.attributes;
+  if(a[0]<0 || a[1]<1 || a[0]>a[1])
+    return std::nullopt;
+  return m;
+  }
+
+std::optional<Message> readPlayerStatChange(Reader& r) {
+  PlayerStatChange m;
+  if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u32(m.seq) || m.seq==0 ||
+     !readStats(r, m.delta) || !r.atEnd())
+    return std::nullopt;
+  return m;
   }
 
 std::optional<Message> readHello(Reader& r) {
@@ -448,7 +515,6 @@ std::optional<Message> readDespawnEntity(Reader& r) {
 std::optional<Message> readPlayerItem(Reader& r) {
   PlayerItem m;
   uint8_t    move = 0;
-  uint32_t   hp = 0, hpMax = 0;
   if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u32(m.time) ||
      !r.u8(move) || move<uint8_t(ItemMove::Take) || move>uint8_t(ItemMove::Use) ||
      !r.u32(m.item) || !r.u32(m.instance) || m.instance==0 || !r.u32(m.count) ||
@@ -457,16 +523,12 @@ std::optional<Message> readPlayerItem(Reader& r) {
   for(auto& f:m.axes)
     if(!r.f32(f))
       return std::nullopt;
-  if(!r.u32(hp) || !r.u32(hpMax) || !r.u8(m.flags) || (m.flags & ~PlayerItem::AllFlags)!=0 || !r.atEnd())
+  if(!r.u8(m.flags) || (m.flags & ~PlayerItem::AllFlags)!=0 || !r.atEnd())
     return std::nullopt;
   m.move  = ItemMove(move);
-  m.hp    = int32_t(hp);
-  m.hpMax = int32_t(hpMax);
   if((m.move==ItemMove::Take)!=(m.item!=0))
     return std::nullopt;
   if(m.move==ItemMove::Use ? m.count!=1 : (m.count==0 || m.count>MaxItemCount))
-    return std::nullopt;
-  if(m.move!=ItemMove::Use && (m.hp!=0 || m.hpMax!=0))
     return std::nullopt;
   if(m.move!=ItemMove::Drop && m.flags!=0)
     return std::nullopt;
@@ -640,6 +702,8 @@ std::optional<Message> NetProtocol::decode(const uint8_t* data, size_t size) {
     case MsgType::MobState:     return readMobStateMsg(r);
     case MsgType::PlayerMob:    return readPlayerMob(r);
     case MsgType::MobTaken:     return readMobTaken(r);
+    case MsgType::PlayerStats:  return readPlayerStats(r);
+    case MsgType::PlayerStatChange: return readPlayerStatChange(r);
     }
   return std::nullopt;
   }

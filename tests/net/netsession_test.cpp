@@ -372,7 +372,7 @@ void testSession(uint16_t port) {
   NetSession::PlayerItem foreign = take;
   foreign.entityId = 11;
   NetSession::PlayerItem use;
-  use.entityId = 10; use.move = ItemMove::Use; use.instance = 501; use.count = 1; use.hp = 25;
+  use.entityId = 10; use.move = ItemMove::Use; use.instance = 501; use.count = 1;
   check(diego.session->sendItem(take), "client takes an item");
   check(diego.session->sendItem(foreign), "client sends an item with a foreign character");
   check(host.session->sendItem(use), "host uses an item");
@@ -394,7 +394,7 @@ void testSession(uint16_t port) {
   check(hostItm.size()==1 && hostItm[0].playerId==diegoId && hostItm[0].item==40 && hostItm[0].count==2 &&
         hostItm[0].move==ItemMove::Take, "the host gets the client's take intact");
   check(miltenItm.size()==2 && diegoItm.size()==1 && diegoItm[0].playerId==NetSession::HostPlayer &&
-        diegoItm[0].hp==25, "a take with another player's character is dropped, a use arrives intact");
+        diegoItm[0].instance==501, "a take with another player's character is dropped, a use arrives intact");
   check(diegoAns.size()==1 && diegoAns[0].item==40 && diegoAns[0].granted && miltenAns.empty(),
         "only the player asking gets the answer");
 
@@ -468,6 +468,66 @@ void testSession(uint16_t port) {
   auto newest = host.session->takeInventory(diegoId, Always);
   check(newest && newest->items[0].count==1 && !host.session->takeInventory(diegoId, Always),
         "the waiting inventory is taken once the playback reaches it");
+
+  // stats (MP-29): host -> clients, changes client -> host only
+  {
+  NetSession::PlayerStats hs, ds;
+  hs.playerId = NetSession::HostPlayer; hs.entityId = 10;
+  hs.stats.attributes = {40, 40, 10, 10, 20, 15, 0, 0};
+  hs.stats.level = 1;
+  ds.playerId = diegoId; ds.entityId = 15; ds.ack = 0;
+  ds.stats.attributes = {30, 40, 0, 0, 10, 10, 0, 0};
+  host.session->setStats(hs);
+  host.session->setStats(ds);
+  diego.session->setStats(hs); // clients can't
+  check(host.session->playerStats(diegoId)!=nullptr && *host.session->playerStats(diegoId)==ds,
+        "the host keeps the stats it sets");
+  std::optional<NetSession::PlayerStats> own;
+  ok = runUntil({&host,&diego,&milten}, [&]{
+    if(auto o = diego.session->takeOwnStats()) own = o;
+    auto mh = milten.session->playerStats(NetSession::HostPlayer);
+    auto md = milten.session->playerStats(diegoId);
+    return own && mh && md;
+    });
+  check(ok && *own==ds && *milten.session->playerStats(diegoId)==ds &&
+        *milten.session->playerStats(NetSession::HostPlayer)==hs && !milten.session->takeOwnStats(),
+        "stats reach every client, a player's own ones it takes once");
+  NetSession::PlayerStatChange c;
+  c.playerId = 77; // ignored
+  c.entityId = 15; c.seq = 1; c.delta.attributes[0] = 50; c.delta.attributes[4] = 3;
+  check(diego.session->sendStatChange(c), "a client sends a change of its stats");
+  check(!host.session->sendStatChange(c), "the host sends no changes");
+  std::vector<NetSession::PlayerStatChange> changes;
+  ok = runUntil({&host,&diego,&milten}, [&]{
+    for(auto& x:host.session->takeStatChanges()) changes.push_back(x);
+    return !changes.empty();
+    });
+  check(ok && changes.size()==1 && changes[0].playerId==diegoId && changes[0].seq==1 && changes[0].delta==c.delta,
+        "the host gets a client's change with the client's id");
+  // an answer with the change applied and acknowledged; the same stats again are not sent
+  for(int i=0; i<60; ++i) {
+    for(auto p:{&host,&diego,&milten})
+      p->session->poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  ds.ack = 1;
+  ds.stats.attributes[0] = 40; ds.stats.attributes[4] = 13;
+  host.session->setStats(ds);
+  host.session->setStats(ds);
+  own.reset();
+  int got = 0;
+  ok = runUntil({&host,&diego,&milten}, [&]{
+    if(auto o = diego.session->takeOwnStats()) { own = o; ++got; }
+    return own.has_value();
+    });
+  for(int i=0; i<30; ++i) {
+    for(auto p:{&host,&diego,&milten})
+      p->session->poll();
+    if(diego.session->takeOwnStats()) ++got;
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  check(ok && own->ack==1 && own->stats.attributes[4]==13 && got==1, "changed stats are sent once");
+  }
 
   // hits: host -> clients only
   host.session->sendHit({10, 15, 80, 20, NetSession::Hit::Effect|NetSession::Hit::Stumble});
@@ -615,6 +675,11 @@ void testSession(uint16_t port) {
   check(gd && gd->playerId==diegoId && gd->items[0].count==1 && gh && gh->items.size()==1 && gh->items[0].instance==800,
         "a newcomer gets the latest inventory of every player");
   }
+  ok = runUntil({&host,&diego,&milten,&gorn}, [&]{
+    return gorn.session->playerStats(diegoId)!=nullptr && gorn.session->playerStats(NetSession::HostPlayer)!=nullptr;
+    });
+  check(ok && gorn.session->playerStats(diegoId)->stats.attributes[4]==13 && !gorn.session->takeOwnStats(),
+        "a newcomer gets the latest stats of every player");
   gorn.session.reset();
   ok = runUntil({&host,&diego,&milten}, [&]{ return diego.saw("Gorn left the game"); });
   check(ok, "the newcomer leaves again");
