@@ -21,6 +21,7 @@ class World;
 class Serialize;
 class TriggerEvent;
 class AbstractTrigger;
+class MoveTrigger;
 class CsCamera;
 class CollisionZone;
 
@@ -88,6 +89,9 @@ class WorldObjects final {
     CsCamera*      currentCs() const;
 
     void           addTrigger(AbstractTrigger* trigger);
+    void           addMover(MoveTrigger* mover) { movers.push_back(mover); }
+    size_t         moverCount() const { return movers.size(); }
+    MoveTrigger&   mover(size_t i)    { return *movers[i];    }
     void           enableDefTrigger(AbstractTrigger& trigger);
     void           triggerEvent(const TriggerEvent& e);
     bool           triggerOnStart(bool firstTime);
@@ -181,6 +185,7 @@ class WorldObjects final {
     std::vector<Npc*>                  npcNear;
 
     std::vector<AbstractTrigger*>      triggers;
+    std::vector<MoveTrigger*>          movers;
     std::vector<AbstractTrigger*>      triggersTk;
     std::vector<AbstractTrigger*>      triggersDef;
     std::vector<PerceptionMsg>         sndPerc;

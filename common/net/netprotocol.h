@@ -20,7 +20,7 @@
 namespace NetProtocol {
 
   // bump on every incompatible change of any message
-  constexpr uint16_t Version = 20;
+  constexpr uint16_t Version = 21;
   // "OGMP", identifies OpenGothic multiplayer traffic
   constexpr uint32_t Magic   = 0x504D474F;
 
@@ -73,6 +73,7 @@ namespace NetProtocol {
     WorldInfo    = 24,
     PlayerPortal = 25,
     ChangeWorld  = 26,
+    MoverState   = 27,
     };
 
   enum class RejectReason : uint8_t {
@@ -546,10 +547,46 @@ namespace NetProtocol {
     std::string wayPoint;
     };
 
+  // Movers (MP-32): the gates, lifts, drawbridges, ... placed with the world, moved by triggers. A mover is named by its
+  // place among the movers of the world (World::movers), the same in every world loaded from the same world file.
+  // what a mover is doing (MoveTrigger::State)
+  enum class MoverMotion : uint8_t {
+    Idle      = 0, // stands at frame
+    Loop      = 1, // goes round and round
+    Open      = 2, // goes towards target
+    OpenTimed = 3, // stays open until it closes by itself
+    Close     = 4, // goes back towards target
+    SingleKey = 5, // goes to target, one keyframe of a mover moved key by key
+    };
+  constexpr uint32_t MaxMoverFrames = 1024;
+  // the target of a mover that has none
+  constexpr uint32_t NoMoverFrame   = uint32_t(-1);
+
+  // server -> client, reliable: a mover of the server's world has started or stopped moving, or was switched on or off
+  // (MP-32). The server owns the triggers of its world: its npcs and the characters of all players walk into them there
+  // (a pressure plate, a trap), and its movers follow; the clients' worlds only play it back. Sent whenever a mover
+  // starts, turns or stops, not for every keyframe it passes; to a newcomer right after Welcome for every mover changed
+  // since the world was loaded.
+  struct MoverState {
+    enum Flag : uint8_t {
+      Disabled = 1<<0, // switched off (a trigger's T_Disable): touching it does nothing
+      AllFlags = (1<<1)-1,
+      };
+    WorldId     world  = NoWorld; // never NoWorld: mover ids are the ones of the world's file
+    uint32_t    mover  = 0;
+    MoverMotion motion = MoverMotion::Idle;
+    uint8_t     flags  = 0;      // Flag
+    uint32_t    frame  = 0;      // the keyframe it is at or has left last, < MaxMoverFrames
+    uint32_t    target = NoMoverFrame; // the keyframe it goes to, < MaxMoverFrames, or NoMoverFrame
+    uint32_t    time   = 0;      // ms since it left frame (OpenTimed: since it got open)
+
+    bool operator == (const MoverState& o) const = default;
+    };
+
   using Message = std::variant<Hello,Welcome,Reject,Chat,PlayerJoined,PlayerLeft,PlayerSpawn,PlayerState,WorldTime,
                                PlayerAttack,Hit,SpawnEntity,DespawnEntity,NpcStates,PlayerItem,ItemTaken,
                                PlayerInventory,MobState,PlayerMob,MobTaken,PlayerStats,PlayerStatChange,ScriptNotice,
-                               WorldInfo,PlayerPortal,ChangeWorld>;
+                               WorldInfo,PlayerPortal,ChangeWorld,MoverState>;
 
   std::vector<uint8_t> encode(const Message& msg);
   // Returns nothing for truncated, oversized or unknown packets.

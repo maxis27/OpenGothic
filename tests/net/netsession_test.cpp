@@ -655,6 +655,25 @@ void testSession(uint16_t port) {
   check(ok && diegoAnswers[0].granted==1 && milten.session->takeMobAnswers().empty(),
         "the answer to a take from a container reaches only its player");
 
+  // movers (MP-32): the host sends every change of its movers, a newcomer gets the latest of each
+  using Mover = NetSession::MoverState;
+  diego.session->setMover({1, 3, NetProtocol::MoverMotion::Open, 0, 0, 2, 0}); // clients can't
+  host.session->setMover({1, 3, NetProtocol::MoverMotion::Open, 0, 0, 2, 0});
+  host.session->setMover({1, 3, NetProtocol::MoverMotion::Open, 0, 0, 2, 0});
+  host.session->setMover({1, 3, NetProtocol::MoverMotion::Idle, 0, 2, 2, 0});
+  host.session->setMover({1, 4, NetProtocol::MoverMotion::Loop, 0, 0, NetProtocol::NoMoverFrame, 0});
+  host.session->setMover({9, 5, NetProtocol::MoverMotion::Loop, 0, 0, NetProtocol::NoMoverFrame, 0}); // no such world
+  std::vector<Mover> miltenMovers;
+  ok = runUntil({&host,&diego,&milten}, [&]{
+    for(auto& m:milten.session->takeMoverChanges()) miltenMovers.push_back(m);
+    return miltenMovers.size()>=3;
+    });
+  check(ok && miltenMovers.size()==3 && miltenMovers[0].motion==NetProtocol::MoverMotion::Open &&
+        miltenMovers[1].motion==NetProtocol::MoverMotion::Idle && miltenMovers[1].frame==2 && miltenMovers[2].mover==4,
+        "mover changes reach the clients in order, an unchanged one not again");
+  check(diego.session->movers(1).size()==2 && diego.session->movers(1).at(3).frame==2,
+        "a client keeps the latest state of every mover");
+
   // what the host's scripts showed for a player's character (MP-30) goes to that player only
   host.session->sendNotice(diegoId, {NetProtocol::ScriptNotice::Kind::Print, "Experience + 40", "FONT_OLD_10_WHITE.TGA", -1, 55, 2});
   host.session->sendNotice(diegoId, {NetProtocol::ScriptNotice::Kind::Sound, "LEVELUP"});
@@ -686,6 +705,12 @@ void testSession(uint16_t port) {
   auto gm = gorn.session->takeMobChanges();
   check(ok && gm.size()==2 && gm[0].trigger==NetProtocol::MobTrigger::None && gm[1].state==1,
         "a newcomer gets every changed mob as it is now, without triggers");
+  }
+  ok = runUntil({&host,&diego,&milten,&gorn}, [&]{ return gorn.session->movers(1).size()==2; });
+  {
+  auto gm = gorn.session->takeMoverChanges();
+  check(ok && gm.size()==2 && gm[0].mover==3 && gm[0].motion==NetProtocol::MoverMotion::Idle && gm[1].mover==4,
+        "a newcomer gets every changed mover as it is now");
   }
   {
   auto gd = gorn.session->takeInventory(diegoId, std::numeric_limits<int64_t>::max());

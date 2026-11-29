@@ -276,6 +276,20 @@ class NetSession final {
     // Client: the host's answers to this player's Takes since the last call, oldest first.
     auto     takeMobAnswers() -> std::vector<MobTaken>;
 
+    // Movers of the host's world: gates, lifts, ... (MP-32). The host owns the triggers that move them; the clients'
+    // movers follow the host's.
+    using MoverState = NetProtocol::MoverState;
+    // Host: a mover of its world m.world has started, turned or stopped. Sent to every client whose player is in that
+    // world when it differs from the last one set for the mover; newcomers get the latest one of every mover of their
+    // world right after Welcome. Ignored on a client and for worlds not attached.
+    void     setMover(const MoverState& m);
+    // The movers of world w that have changed, by mover: on the host as set, on a client as received (only for its own
+    // world).
+    auto     movers(WorldId w) const -> const std::map<uint32_t,MoverState>&;
+    // Client: the mover changes of its world received from the host since the last call, oldest first; at most
+    // MaxPendingMobs of them (the oldest go).
+    auto     takeMoverChanges() -> std::vector<MoverState>;
+
     // Service the network: handshake, chat, players joining and leaving.
     void     poll(uint32_t timeoutMs = 0);
     // Send a chat line to the other players; false when offline or the text is empty.
@@ -321,6 +335,7 @@ class NetSession final {
       std::string                                    name;
       std::map<uint32_t,Entity>                      entities;
       std::map<uint32_t,MobState>                    mobs;
+      std::map<uint32_t,MoverState>                  movers;
       std::string                                    arrival;
       uint32_t                                       npcSeq    = 0;
       uint64_t                                       npcSentAt = 0;
@@ -364,6 +379,7 @@ class NetSession final {
     std::vector<MobState>                            mobChanges;
     std::vector<PlayerMob>                           mobEvents;
     std::vector<MobTaken>                            mobAnswers;
+    std::vector<MoverState>                          moverChanges;
     std::vector<ScriptNotice>                        notices;
     // host: what each client has been sent of each npc; client: the npc states not taken yet
     struct NpcSent {

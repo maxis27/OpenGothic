@@ -299,6 +299,17 @@ void write(Writer& w, const MobState& m) {
   writeMobItems(w, m.items);
   }
 
+void write(Writer& w, const MoverState& m) {
+  w.u8 (uint8_t(MsgType::MoverState));
+  w.u16(m.world);
+  w.u32(m.mover);
+  w.u8 (uint8_t(m.motion));
+  w.u8 (m.flags);
+  w.u32(m.frame);
+  w.u32(m.target);
+  w.u32(m.time);
+  }
+
 void write(Writer& w, const PlayerMob& m) {
   w.u8 (uint8_t(MsgType::PlayerMob));
   w.u32(m.playerId);
@@ -702,6 +713,18 @@ std::optional<Message> readPlayerMob(Reader& r) {
   return m;
   }
 
+std::optional<Message> readMoverState(Reader& r) {
+  MoverState m;
+  uint8_t    motion = 0;
+  if(!r.u16(m.world) || m.world==NoWorld || !r.u32(m.mover) ||
+     !r.u8(motion) || motion>uint8_t(MoverMotion::SingleKey) || !r.u8(m.flags) || (m.flags & ~MoverState::AllFlags)!=0 ||
+     !r.u32(m.frame) || m.frame>=MaxMoverFrames || !r.u32(m.target) || (m.target>=MaxMoverFrames && m.target!=NoMoverFrame) ||
+     !r.u32(m.time) || !r.atEnd())
+    return std::nullopt;
+  m.motion = MoverMotion(motion);
+  return m;
+  }
+
 std::optional<Message> readMobTaken(Reader& r) {
   MobTaken m;
   if(!r.u16(m.world) || m.world==NoWorld || !r.u32(m.mob) || !r.u32(m.instance) || m.instance==0 || !r.u32(m.count) || m.count==0 ||
@@ -786,6 +809,7 @@ std::optional<Message> NetProtocol::decode(const uint8_t* data, size_t size) {
     case MsgType::WorldInfo:    return readWorldInfo(r);
     case MsgType::PlayerPortal: return readPlayerPortal(r);
     case MsgType::ChangeWorld:  return readChangeWorld(r);
+    case MsgType::MoverState:   return readMoverState(r);
     }
   return std::nullopt;
   }

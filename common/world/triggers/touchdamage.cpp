@@ -23,6 +23,8 @@ void TouchDamage::onTrigger(const TriggerEvent&/*evt*/) {
 
 void TouchDamage::onIntersect(Npc& n) {
   AbstractTrigger::onIntersect(n);
+  if(!isTouchable())
+    return; // multiplayer client: the host's world hurts the character, the client takes the hit points over
   enableTicks();
   }
 

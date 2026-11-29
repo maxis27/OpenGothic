@@ -5,6 +5,7 @@
 #include "graphics/mesh/animmath.h"
 #include "game/serialize.h"
 #include "world/world.h"
+#include "gothic.h"
 
 using namespace Tempest;
 
@@ -66,6 +67,7 @@ MoveTrigger::MoveTrigger(Vob* parent, World& world, const zenkit::VMover& mover,
 
   invalidateView();
   MoveTrigger::moveEvent();
+  world.addMover(this);
   }
 
 void MoveTrigger::save(Serialize& fout) const {
@@ -146,8 +148,18 @@ void MoveTrigger::moveEvent() {
   physic.setObjMatrix(transform());
   }
 
+bool MoveTrigger::isNetDriven(const TriggerEvent& evt) const {
+  // multiplayer client: the movers follow the host's (netSetState), whatever triggers them in this world; only the ones
+  // started with the world start here too, as they do there
+  if(!Gothic::inst().isNetClient())
+    return false;
+  return evt.type!=TriggerEvent::T_StartupFirstTime && evt.type!=TriggerEvent::T_Startup;
+  }
+
 void MoveTrigger::onTrigger(const TriggerEvent& e) {
   if(moverKeyFrames.size()<2 || keyframes[0].ticks==0)
+    return;
+  if(isNetDriven(e))
     return;
 
   auto prev = state;
@@ -183,6 +195,8 @@ void MoveTrigger::onTrigger(const TriggerEvent& e) {
 void MoveTrigger::onUntrigger(const TriggerEvent& e) {
   if(keyframes.size()<2 || keyframes[0].ticks==0)
     return;
+  if(isNetDriven(e))
+    return;
   if(behavior!=zenkit::MoverBehavior::TRIGGER_CONTROL)
     return;
   if(frame>0 && state==Idle) {
@@ -199,7 +213,7 @@ void MoveTrigger::onGotoMsg(const TriggerEvent& evt) {
     return;
   if(behavior!=zenkit::MoverBehavior::SINGLE_KEYS)
     return;
-  if(state!=Idle)
+  if(state!=Idle || isNetDriven(evt))
     return;
   state = SingleKey;
   switch(evt.move.msg) {
@@ -253,6 +267,51 @@ void MoveTrigger::postProcessTrigger() {
     return;
     }
   state = Idle;
+  invalidateView();
+  disableTicks();
+  }
+
+void MoveTrigger::netState(NetProtocol::MoverState& s) const {
+  s.motion = NetProtocol::MoverMotion(state);
+  s.flags  = isEnabled() ? 0 : NetProtocol::MoverState::Disabled;
+  s.frame  = std::min(frame, NetProtocol::MaxMoverFrames-1);
+  s.target = targetFrame<NetProtocol::MaxMoverFrames ? targetFrame : NetProtocol::NoMoverFrame;
+  s.time   = uint32_t(std::min<uint64_t>(frameTime, uint32_t(-1)));
+  }
+
+void MoveTrigger::netSetState(const NetProtocol::MoverState& s, bool live) {
+  setEnabled((s.flags & NetProtocol::MoverState::Disabled)==0);
+  if(keyframes.size()<2 || keyframes[0].ticks==0)
+    return;
+  const State next = State(s.motion);
+  if(s.frame>=keyframes.size() || (s.target>=keyframes.size() && s.target!=NetProtocol::NoMoverFrame))
+    return; // another world file than the host's?
+  if(next==state && s.target==targetFrame && (next!=Idle || s.frame==frame))
+    return; // doing it already
+  const State prev = state;
+  state       = next;
+  frame       = s.frame;
+  targetFrame = s.target;
+  frameTime   = s.time;
+  if(live && prev!=state) {
+    if(state==Open)
+      emitSound(sfxOpenStart);
+    if(state==Close)
+      emitSound(sfxCloseStart);
+    }
+  if(state!=Idle) {
+    advanceAnim();
+    invalidateView();
+    enableTicks();
+    return;
+    }
+  // stands at the keyframe, turned as it came there
+  auto m = mkMatrix(moverKeyFrames[frame]);
+  if(autoRotate && frame>0)
+    m = calcTransform(frame-1, frame, 1.f);
+  auto mat = pos0;
+  mat.mul(m);
+  setLocalTransform(mat);
   invalidateView();
   disableTicks();
   }

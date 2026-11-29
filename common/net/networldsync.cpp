@@ -15,6 +15,7 @@
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
+#include "world/triggers/movetrigger.h"
 #include "world/world.h"
 #include "gothic.h"
 #include "resources.h"
@@ -523,6 +524,65 @@ void receiveMobAnswers(NetSession& session, World& world) {
       pl.delItem(a.instance, uint32_t(back));
     Log::i("multiplayer: somebody else has taken ", a.count-a.granted, " of the items out of that container first");
     }
+  }
+
+// the mover as it is in this world, as MoverState has it
+NetSession::MoverState moverNow(World& world, uint32_t id) {
+  NetSession::MoverState m;
+  m.world = world.netSync().world;
+  m.mover = id;
+  world.moverById(id)->netState(m);
+  return m;
+  }
+
+// the mover does something else than when it was last looked at: started, turned, stopped (and where), was switched on
+// or off; not the keyframes it passes on the way, nor its time
+bool isMoverChange(const NetSession::MoverState& a, const NetSession::MoverState& b) {
+  return a.motion!=b.motion || a.flags!=b.flags || a.target!=b.target ||
+         (a.motion==NetProtocol::MoverMotion::Idle && a.frame!=b.frame);
+  }
+
+// fills world.netMovers() as they are now, when the world is new; false when it had them already
+bool initMovers(World& world) {
+  auto& cache = world.netMovers();
+  const uint32_t count = world.moverCount();
+  if(cache.size()==count)
+    return false;
+  cache.clear();
+  cache.reserve(count);
+  for(uint32_t i=0; i<count; ++i)
+    cache.push_back(moverNow(world, i));
+  return true;
+  }
+
+// host: the movers of its world that have started, turned or stopped since the last frame, for the clients (MP-32). The
+// triggers that move them are its own: npcs and the characters of every player walk into them in its world. The world as
+// loaded (with the movers its start has set going) is what the clients' worlds have too; only changes are sent
+void sendMovers(NetSession& session, World& world) {
+  if(initMovers(world))
+    return;
+  auto& cache = world.netMovers();
+  for(uint32_t i=0; i<cache.size(); ++i) {
+    auto now = moverNow(world, i);
+    if(!isMoverChange(now, cache[i]))
+      continue;
+    cache[i] = now;
+    session.setMover(now);
+    }
+  }
+
+// client: the movers of this world follow the host's (MP-32); nothing in this world moves them but the world's start
+void receiveMovers(NetSession& session, World& world) {
+  if(initMovers(world)) {
+    // a new world: everything the host has changed since its world was loaded, as it was then
+    session.takeMoverChanges(); // in there already
+    for(auto& [id,m]:session.movers(world.netSync().world))
+      if(auto mv = world.moverById(id))
+        mv->netSetState(m, false);
+    }
+  for(auto& m:session.takeMoverChanges())
+    if(auto mv = world.moverById(m.mover))
+      mv->netSetState(m, true);
   }
 
 // client: has the npcs the host has spawned, and no others (World::addNpc refuses on a client)
@@ -1610,6 +1670,7 @@ void NetWorldSync::tick(NetSession* session, World& world) {
     sendNpcStates(*session, world);
     receivePlayerMobs(*session, world); // before sendMobs: the players' changes go out with it
     sendMobs(*session, world);
+    sendMovers(*session, world);
     } else {
     sendStatChanges(*session, world); // first: what follows comes from the host
     tickClient(*session, world);
@@ -1621,6 +1682,7 @@ void NetWorldSync::tick(NetSession* session, World& world) {
     sendMobUse(*session, world); // before receiveMobs: what the host sends back isn't taken for the hero's own
     receiveMobs(*session, world);
     receiveMobAnswers(*session, world);
+    receiveMovers(*session, world);
     }
   sendItems  (*session, world);
   sendInventory(*session, world);
