@@ -653,6 +653,22 @@ void testSession(uint16_t port) {
   check(ok && diegoAnswers[0].granted==1 && milten.session->takeMobAnswers().empty(),
         "the answer to a take from a container reaches only its player");
 
+  // what the host's scripts showed for a player's character (MP-30) goes to that player only
+  host.session->sendNotice(diegoId, {NetProtocol::ScriptNotice::Kind::Print, "Experience + 40", "FONT_OLD_10_WHITE.TGA", -1, 55, 2});
+  host.session->sendNotice(diegoId, {NetProtocol::ScriptNotice::Kind::Sound, "LEVELUP"});
+  host.session->sendNotice(NetSession::HostPlayer, {NetProtocol::ScriptNotice::Kind::Sound, "LEVELUP"});
+  diego.session->sendNotice(milten.session->playerId(), {NetProtocol::ScriptNotice::Kind::Sound, "LEVELUP"}); // clients can't
+  std::vector<NetSession::ScriptNotice> diegoNotices;
+  ok = runUntil({&host,&diego,&milten}, [&]{
+    for(auto& n:diego.session->takeNotices()) diegoNotices.push_back(n);
+    return diegoNotices.size()>=2;
+    });
+  check(ok && diegoNotices[0].text=="Experience + 40" && diegoNotices[0].y==55 &&
+        diegoNotices[1].kind==NetProtocol::ScriptNotice::Kind::Sound, "notices reach their player in order");
+  runUntil({&host,&diego,&milten}, [&]{ return false; });
+  check(milten.session->takeNotices().empty() && host.session->takeNotices().empty() && diego.session->takeNotices().empty(),
+        "notices reach no other player");
+
   Player gorn;
   gorn.session = NetSession::connect("127.0.0.1", port, "Gorn");
   gorn.attach("Gorn");

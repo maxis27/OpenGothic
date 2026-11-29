@@ -112,6 +112,10 @@ class Gothic final {
     bool         isNetClient() const;
     // service the multiplayer session; called every frame
     void         tickNetwork();
+    // multiplayer host: while set, what scripts show with PrintScreen and play with Snd_Play goes there instead, for
+    // the player whose character they run for (MP-30); nullptr: shown and played here
+    void         setScriptCapture(std::vector<NetProtocol::ScriptNotice>* to) { scriptCapture = to; }
+    auto         scriptCaptureTarget() const -> std::vector<NetProtocol::ScriptNotice>* { return scriptCapture; }
 
     auto         loadingBanner() const -> const Tempest::Texture2d*;
     int          loadingProgress() const;
@@ -268,6 +272,7 @@ class Gothic final {
     std::unique_ptr<ParticlesDefinitions>   particleDef;
     std::unique_ptr<MusicDefinitions>       music;
     std::unique_ptr<NetSession>             net;
+    std::vector<NetProtocol::ScriptNotice>* scriptCapture = nullptr;
 
     std::mutex                              syncSnd;
     Tempest::SoundDevice                    sndDev;

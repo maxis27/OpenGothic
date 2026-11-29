@@ -15,6 +15,7 @@
 #include "world/triggers/abstracttrigger.h"
 #include "graphics/visualfx.h"
 #include "utils/fileutil.h"
+#include "net/netsession.h"
 #include "commandline.h"
 #include "gothic.h"
 
@@ -428,6 +429,106 @@ void GameScript::initCommon() {
 
   if(DirectMemory::isRequired(vm))
     dma.reset(new DirectMemory(*this, vm));
+  initNetXp();
+  }
+
+void GameScript::initNetXp() {
+  if(!Gothic::inst().isMultiplayer())
+    return;
+  // the experience for a kill goes to the global hero; in multiplayer it is the killer's (MP-30)
+  auto overridable = [this](std::string_view name) -> zenkit::DaedalusSymbol* {
+    auto* sym = vm.find_symbol_by_name(name);
+    if(sym==nullptr || sym->type()!=zenkit::DaedalusDataType::FUNCTION || sym->is_external())
+      return nullptr;
+    return sym;
+    };
+  try {
+    netGiveXpFn = overridable(owner.version().game==2 ? "B_GivePlayerXP" : "B_GiveXP");
+    if(netGiveXpFn!=nullptr)
+      vm.override_function(netGiveXpFn->name(), [this](int32_t xp) { netGiveXp(xp); });
+    }
+  catch(const std::exception& e) {
+    Log::e("multiplayer: unable to override ", netGiveXpFn->name(), ": ", e.what());
+    netGiveXpFn = nullptr;
+    }
+  try {
+    netMagicHurtFn = overridable("B_MagicHurtNpc");
+    if(netMagicHurtFn!=nullptr)
+      vm.override_function(netMagicHurtFn->name(),
+                           [this](std::shared_ptr<zenkit::INpc> slf, std::shared_ptr<zenkit::INpc> oth, int32_t damage) {
+                             netMagicHurtNpc(std::move(slf), std::move(oth), damage);
+                             });
+    }
+  catch(const std::exception& e) {
+    Log::e("multiplayer: unable to override ", netMagicHurtFn->name(), ": ", e.what());
+    netMagicHurtFn = nullptr;
+    }
+  }
+
+void GameScript::netGiveXp(int32_t xp) {
+  auto session = Gothic::inst().netSession();
+  if(session==nullptr || !session->isHost()) {
+    vm.call_function<void>(netGiveXpFn, xp);
+    return;
+    }
+
+  // the experience for a kill comes from ZS_Dead and ZS_Unconscious (victim self, killer other) or from
+  // B_MagicHurtNpc (killer slf, victim oth); anywhere else other is whoever it was last: the experience is the hero's
+  Npc* victim = netMagicVictim;
+  Npc* killer = netMagicKiller;
+  if(victim==nullptr) {
+    victim = findNpc(vm.global_self());
+    killer = findNpc(vm.global_other());
+    if(victim!=nullptr && !victim->isDown())
+      killer = nullptr;
+    }
+  if(victim==nullptr || killer==nullptr || victim==killer) {
+    vm.call_function<void>(netGiveXpFn, xp);
+    return;
+    }
+  // no experience for killing another player (the victim got it before: ZS_Dead of the host's hero)
+  if(victim->isAnyPlayer())
+    return;
+
+  auto&    w   = world();
+  uint32_t pid = w.netPlayerId(*killer);
+  if(pid==0)
+    pid = killer->netOwner();
+  Npc* to = w.netPlayer(pid);
+  if(to==nullptr || to==w.player()) {
+    vm.call_function<void>(netGiveXpFn, xp);
+    return;
+    }
+
+  // another player's kill: its character on the host gets the experience (the stats go to the player, MP-29) and the
+  // player sees the messages and hears the sound of it, not the host
+  struct Capture final {
+    explicit Capture(std::vector<NetProtocol::ScriptNotice>& to) { Gothic::inst().setScriptCapture(&to); }
+    ~Capture() { Gothic::inst().setScriptCapture(prev); }
+    std::vector<NetProtocol::ScriptNotice>* prev = Gothic::inst().scriptCaptureTarget();
+    };
+  std::vector<NetProtocol::ScriptNotice> notices;
+  {
+  ScopeVar hero(*vm.global_hero(), to->handlePtr());
+  Capture  capture(notices);
+  vm.call_function<void>(netGiveXpFn, xp);
+  }
+  for(auto& n:notices)
+    w.addNetNotice(pid, std::move(n));
+  }
+
+void GameScript::netMagicHurtNpc(std::shared_ptr<zenkit::INpc> slf, std::shared_ptr<zenkit::INpc> oth, int32_t damage) {
+  struct Restore final {
+    ~Restore() { killer = k; victim = v; }
+    Npc*& killer;
+    Npc*& victim;
+    Npc*  k = killer;
+    Npc*  v = victim;
+    };
+  Restore restore{netMagicKiller, netMagicVictim};
+  netMagicKiller = findNpc(slf);
+  netMagicVictim = findNpc(oth);
+  vm.call_function<void>(netMagicHurtFn, slf, oth, damage);
   }
 
 void GameScript::initSettings() {
@@ -1874,10 +1975,13 @@ void GameScript::wld_spawnnpcrange(std::shared_ptr<zenkit::INpc> npcRef, int cls
     return;
 
   (void)lifeTime;
+  // a summon of a player's character: its kills give the experience to that player (MP-30)
+  const uint32_t netOwner = world().netPlayerId(*at);
   for(int32_t i=0;i<count;++i) {
     auto* npc = world().addNpc(size_t(clsId),at->position());
     if(npc==nullptr)
       return; // a multiplayer client: the host spawns npcs
+    npc->setNetOwner(netOwner);
     fixNpcPosition(*npc,at->rotation() + 360.f*float(i)/float(count),100);
     }
   }
@@ -3410,6 +3514,11 @@ void GameScript::snd_play(std::string_view fileS) {
   std::string file {fileS};
   for(auto& c:file)
     c = char(std::toupper(c));
+  if(auto capture = Gothic::inst().scriptCaptureTarget()) {
+    if(!file.empty())
+      capture->push_back({NetProtocol::ScriptNotice::Kind::Sound, file, {}, -1, -1, 0});
+    return;
+    }
   Gothic::inst().emitGlobalSound(file);
   }
 

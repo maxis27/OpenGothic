@@ -20,7 +20,7 @@
 namespace NetProtocol {
 
   // bump on every incompatible change of any message
-  constexpr uint16_t Version = 17;
+  constexpr uint16_t Version = 18;
   // "OGMP", identifies OpenGothic multiplayer traffic
   constexpr uint32_t Magic   = 0x504D474F;
 
@@ -59,6 +59,7 @@ namespace NetProtocol {
     MobTaken     = 20,
     PlayerStats  = 21,
     PlayerStatChange = 22,
+    ScriptNotice = 23,
     };
 
   enum class RejectReason : uint8_t {
@@ -474,9 +475,30 @@ namespace NetProtocol {
     Stats       delta;
     };
 
+  constexpr size_t MaxNoticeLength = 256;
+  constexpr size_t MaxFontLength   = 64;
+
+  // server -> player, reliable: what the server's scripts showed on the screen or played as a sound for the player's
+  // character, e.g. "Experience + 40", a level up and its sound when the player's character has killed an npc
+  // (MP-30). The player shows it as its own scripts would have.
+  struct ScriptNotice {
+    enum class Kind : uint8_t {
+      Print       = 1, // PrintScreen: text at x, y (percent of the screen, -1: centered), font, for time seconds
+      Sound       = 2, // Snd_Play: the sound effect named text
+      };
+    Kind        kind = Kind::Print;
+    std::string text;           // never empty
+    std::string font;           // Print only
+    int32_t     x    = -1;
+    int32_t     y    = -1;
+    int32_t     time = 0;
+
+    bool operator == (const ScriptNotice& o) const = default;
+    };
+
   using Message = std::variant<Hello,Welcome,Reject,Chat,PlayerJoined,PlayerLeft,PlayerSpawn,PlayerState,WorldTime,
                                PlayerAttack,Hit,SpawnEntity,DespawnEntity,NpcStates,PlayerItem,ItemTaken,
-                               PlayerInventory,MobState,PlayerMob,MobTaken,PlayerStats,PlayerStatChange>;
+                               PlayerInventory,MobState,PlayerMob,MobTaken,PlayerStats,PlayerStatChange,ScriptNotice>;
 
   std::vector<uint8_t> encode(const Message& msg);
   // Returns nothing for truncated, oversized or unknown packets.

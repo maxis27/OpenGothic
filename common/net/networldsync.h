@@ -52,6 +52,10 @@ class World;
 //    host sends the stats of every character whenever they change; a client takes the ones of its hero over with the
 //    changes the host hasn't applied yet on top, and the ones of the other players' characters as they are. The
 //    hero of a client doesn't regenerate on its own;
+//  - the experience for a kill (ZS_Dead, ZS_Unconscious, B_MagicHurtNpc) is the killer's (MP-30): the host's scripts give
+//    it to its copy of the player's character, or of the player whose character summoned the killer, and the player
+//    gets what they showed and played for it (the experience, a level up and its sound). Killing another player gives
+//    none;
 //  - the host sends the time of day of its world, the clients take it over (MP-12);
 //  - characters of players who left are removed, all of them once the session is gone.
 // Called every frame. A newly loaded world has no remote players yet and is filled again.

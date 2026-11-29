@@ -321,6 +321,16 @@ void write(Writer& w, const PlayerStatChange& m) {
   writeStats(w, m.delta);
   }
 
+void write(Writer& w, const ScriptNotice& m) {
+  w.u8 (uint8_t(MsgType::ScriptNotice));
+  w.u8 (uint8_t(m.kind));
+  w.str(m.text, MaxNoticeLength);
+  w.str(m.font, MaxFontLength);
+  w.u32(uint32_t(m.x));
+  w.u32(uint32_t(m.y));
+  w.u32(uint32_t(m.time));
+  }
+
 bool readI32(Reader& r, int32_t& v) {
   uint32_t x = 0;
   if(!r.u32(x))
@@ -357,6 +367,18 @@ std::optional<Message> readPlayerStatChange(Reader& r) {
   PlayerStatChange m;
   if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u32(m.seq) || m.seq==0 ||
      !readStats(r, m.delta) || !r.atEnd())
+    return std::nullopt;
+  return m;
+  }
+
+std::optional<Message> readScriptNotice(Reader& r) {
+  ScriptNotice m;
+  uint8_t      kind = 0;
+  if(!r.u8(kind) || (kind!=uint8_t(ScriptNotice::Kind::Print) && kind!=uint8_t(ScriptNotice::Kind::Sound)))
+    return std::nullopt;
+  m.kind = ScriptNotice::Kind(kind);
+  if(!r.str(m.text, MaxNoticeLength) || m.text.empty() || !r.str(m.font, MaxFontLength) ||
+     !readI32(r, m.x) || !readI32(r, m.y) || !readI32(r, m.time) || !r.atEnd())
     return std::nullopt;
   return m;
   }
@@ -704,6 +726,7 @@ std::optional<Message> NetProtocol::decode(const uint8_t* data, size_t size) {
     case MsgType::MobTaken:     return readMobTaken(r);
     case MsgType::PlayerStats:  return readPlayerStats(r);
     case MsgType::PlayerStatChange: return readPlayerStatChange(r);
+    case MsgType::ScriptNotice: return readScriptNotice(r);
     }
   return std::nullopt;
   }

@@ -16,6 +16,8 @@
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
+#include "gothic.h"
+#include "resources.h"
 #include "netsession.h"
 
 using namespace Tempest;
@@ -1021,6 +1023,24 @@ void syncHits(NetSession& session, World& world) {
     }
   }
 
+// what the host's scripts showed or played for another player's character (the experience for its kill, MP-30) goes
+// to that player, which shows and plays it as its own scripts would have
+void syncNotices(NetSession& session, World& world) {
+  if(session.isHost()) {
+    for(auto& [pid,n]:world.takeNetNotices())
+      session.sendNotice(pid, n);
+    return;
+    }
+  for(auto& n:session.takeNotices()) {
+    if(n.kind==NetProtocol::ScriptNotice::Kind::Sound) {
+      Gothic::inst().emitGlobalSound(n.text);
+      continue;
+      }
+    auto& font = Resources::font(n.font, Resources::FontType::Normal, 1);
+    Gothic::inst().onPrintScreen(n.text, n.x, n.y, n.time, font);
+    }
+  }
+
 // the host owns the clock of the world, the clients take it over
 void syncTime(NetSession& session, World& world) {
   if(session.isHost()) {
@@ -1490,6 +1510,7 @@ void NetWorldSync::tick(NetSession* session, World& world) {
 
   if(!online || world.player()==nullptr) {
     world.takeNetHits(); // nobody to send them to
+    world.takeNetNotices();
     world.takeNetStatShift();
     world.takeNetItemEvents();
     world.takeNetMobEvents();
@@ -1528,4 +1549,5 @@ void NetWorldSync::tick(NetSession* session, World& world) {
   if(session->isHost())
     sendStats(*session, world); else
     receiveStats(*session, world);
+  syncNotices(*session, world);
   }
