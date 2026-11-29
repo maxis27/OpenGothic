@@ -947,6 +947,13 @@ uint64_t MainWindow::tick() {
       startGame(*world);
       rootMenu.closeAll(); // after startGame: the menu hides only while loading or in game
       }
+    // the host has sent the players to another world (MP-31): as a passage would, keeping the hero
+    if(auto game = Gothic::inst().gameSession(); game!=nullptr && Gothic::inst().checkLoading()==Gothic::LoadState::Idle) {
+      if(auto ch = net->takeWorldChange()) {
+        Log::i("multiplayer: the host goes to ", ch->name);
+        game->changeWorld(ch->name, ch->wayPoint);
+        }
+      }
     }
 
   auto st = Gothic::inst().checkLoading();

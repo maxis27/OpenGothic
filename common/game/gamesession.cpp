@@ -14,6 +14,7 @@
 #include "serialize.h"
 #include "camera.h"
 #include "gothic.h"
+#include "net/netsession.h"
 
 using namespace Tempest;
 
@@ -231,8 +232,14 @@ void GameSession::setupSettings() {
   sound.setGlobalVolume(soundVolume);
   }
 
+// a multiplayer client has only what the host sends of a world: a world it leaves is not kept for its return (MP-31)
+static bool keepsWorldStates() {
+  auto net = Gothic::inst().netSession();
+  return net==nullptr || net->isHost();
+  }
+
 void GameSession::setWorld(std::unique_ptr<World> &&w) {
-  if(wrld) {
+  if(wrld && keepsWorldStates()) {
     if(!isWorldKnown(wrld->name()))
       visitedWorlds.emplace_back(*wrld);
     }
@@ -240,7 +247,7 @@ void GameSession::setWorld(std::unique_ptr<World> &&w) {
   }
 
 std::unique_ptr<World> GameSession::clearWorld() {
-  if(wrld) {
+  if(wrld && keepsWorldStates()) {
     if(!isWorldKnown(wrld->name())) {
       visitedWorlds.emplace_back(*wrld);
       }
@@ -373,6 +380,8 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
   HeroStorage hdata;
   if(auto hero = wrld->player())
     hdata.save(*hero);
+  // multiplayer host: the copies of the other players don't stay behind; they are spawned in the new world (MP-31)
+  wrld->removeRemotePlayers();
   clearWorld();
 
   vm->resetVarPointers();

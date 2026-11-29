@@ -590,6 +590,18 @@ void World::disableCollizionZone(CollisionZone& z) {
   }
 
 void World::triggerChangeWorld(std::string_view world, std::string_view wayPoint) {
+  if(Gothic::inst().isMultiplayer()) {
+    netPortal = NetPortal{std::string(world), std::string(wayPoint)};
+    return;
+    }
+  game.changeWorld(world,wayPoint);
+  }
+
+auto World::takeNetPortal() -> std::optional<NetPortal> {
+  return std::exchange(netPortal, std::nullopt);
+  }
+
+void World::netChangeWorld(std::string_view world, std::string_view wayPoint) {
   game.changeWorld(world,wayPoint);
   }
 
@@ -701,6 +713,11 @@ Npc* World::addRemotePlayer(uint32_t playerId, std::string_view name, const Temp
 
   remotePl.push_back({playerId, npc});
   return npc;
+  }
+
+void World::removeRemotePlayers() {
+  while(!remotePl.empty())
+    removeNpc(*remotePl.back().npc);
   }
 
 void World::removeRemotePlayer(uint32_t playerId) {

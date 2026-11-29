@@ -20,7 +20,7 @@
 namespace NetProtocol {
 
   // bump on every incompatible change of any message
-  constexpr uint16_t Version = 19;
+  constexpr uint16_t Version = 20;
   // "OGMP", identifies OpenGothic multiplayer traffic
   constexpr uint32_t Magic   = 0x504D474F;
 
@@ -35,6 +35,7 @@ namespace NetProtocol {
   constexpr size_t   MaxWorldLength = 64;
   constexpr size_t   MaxChatLength  = 512;
   constexpr size_t   MaxReasonLength = 256;
+  constexpr size_t   MaxWayPointLength = 64;
 
   // A world of the server (MP-38). The server gives every world it loads a new id, a world loaded again (another
   // visit) too, so that what is still under way for an earlier one is told apart. Every message about the contents of
@@ -70,6 +71,8 @@ namespace NetProtocol {
     PlayerStatChange = 22,
     ScriptNotice = 23,
     WorldInfo    = 24,
+    PlayerPortal = 25,
+    ChangeWorld  = 26,
     };
 
   enum class RejectReason : uint8_t {
@@ -522,10 +525,31 @@ namespace NetProtocol {
     bool operator == (const ScriptNotice& o) const = default;
     };
 
+  // player -> server, reliable: the player's character has walked into a passage to another world (a change-level
+  // trigger, MP-31). A player doesn't change worlds on its own: the server decides who goes. Today it sends every player
+  // (ChangeWorld) once all of their characters are near the one at the passage, and tells them to gather otherwise;
+  // with parallel worlds (MP-41) it can send this player alone.
+  struct PlayerPortal {
+    uint32_t    playerId = 0;
+    uint32_t    entityId = 0;   // the character (PlayerSpawn::entityId), never 0
+    WorldId     world    = NoWorld; // the world the passage is in, never NoWorld
+    std::string name;           // the world file the passage leads to, never empty
+    std::string wayPoint;       // where in that world, empty: its start point
+    };
+
+  // server -> client, reliable: the client's player is now in world `world` of the server, named name: the client
+  // loads that world and puts its character at wayPoint (empty: the start point), keeping its items and stats. What is
+  // still under way for the world it leaves is dropped (MP-31).
+  struct ChangeWorld {
+    WorldId     world    = NoWorld; // never NoWorld
+    std::string name;           // never empty
+    std::string wayPoint;
+    };
+
   using Message = std::variant<Hello,Welcome,Reject,Chat,PlayerJoined,PlayerLeft,PlayerSpawn,PlayerState,WorldTime,
                                PlayerAttack,Hit,SpawnEntity,DespawnEntity,NpcStates,PlayerItem,ItemTaken,
                                PlayerInventory,MobState,PlayerMob,MobTaken,PlayerStats,PlayerStatChange,ScriptNotice,
-                               WorldInfo>;
+                               WorldInfo,PlayerPortal,ChangeWorld>;
 
   std::vector<uint8_t> encode(const Message& msg);
   // Returns nothing for truncated, oversized or unknown packets.

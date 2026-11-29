@@ -79,12 +79,19 @@ void tickHost(NetSession& session, World& world) {
       continue; // in another world of the host
     Npc* npc = pid==session.playerId() ? world.player() : world.remotePlayer(pid);
     if(npc==nullptr) {
-      auto& start = world.startPoint();
-      npc = world.addRemotePlayer(pid, name, start.groundPos, 0);
+      // at the start point, or where the players came through a passage (MP-31)
+      const WayPoint* start = &world.startPoint();
+      if(auto wp = session.arrival(st.world); !wp.empty())
+        if(auto p = world.findPoint(wp))
+          start = p;
+      npc = world.addRemotePlayer(pid, name, start->groundPos, 0);
       if(npc==nullptr)
         continue;
-      npc->setDirection(start.direction());
+      npc->setDirection(start->direction());
       npc->updateTransform();
+      // a character the player had in another world: as strong as it was there (MP-29)
+      if(auto s = session.playerStats(pid))
+        npc->setNetStats(s->stats);
       Log::i("multiplayer: ", name, " entered the world");
       }
     NetEntityId id = ids.id(*npc);
@@ -1034,6 +1041,16 @@ void syncHits(NetSession& session, World& world) {
     }
   }
 
+// shows or plays what the host's scripts showed or played for this player's character
+void showNotice(const NetProtocol::ScriptNotice& n) {
+  if(n.kind==NetProtocol::ScriptNotice::Kind::Sound) {
+    Gothic::inst().emitGlobalSound(n.text);
+    return;
+    }
+  auto& font = Resources::font(n.font, Resources::FontType::Normal, 1);
+  Gothic::inst().onPrintScreen(n.text, n.x, n.y, n.time, font);
+  }
+
 // what the host's scripts showed or played for another player's character (the experience for its kill, MP-30) goes
 // to that player, which shows and plays it as its own scripts would have
 void syncNotices(NetSession& session, World& world) {
@@ -1042,13 +1059,83 @@ void syncNotices(NetSession& session, World& world) {
       session.sendNotice(pid, n);
     return;
     }
-  for(auto& n:session.takeNotices()) {
-    if(n.kind==NetProtocol::ScriptNotice::Kind::Sound) {
-      Gothic::inst().emitGlobalSound(n.text);
+  for(auto& n:session.takeNotices())
+    showNotice(n);
+  }
+
+// true when a world file of that name is there to be loaded
+bool isWorldFile(std::string_view name) {
+  const size_t cut = name.rfind('\\');
+  if(cut!=std::string_view::npos)
+    name = name.substr(cut+1);
+  return !name.empty() && Resources::hasFile(name);
+  }
+
+// Passages between worlds (MP-31). A client asks the host when its hero walks into one; the host lets every player go
+// once all of their characters are near the one at the passage, and tells them to gather otherwise. The host goes
+// itself (as a passage would in singleplayer) and sends the clients after it as it attaches the new world
+// (NetSession::attachWorld).
+void syncPortals(NetSession& session, World& world) {
+  auto& st = world.netSync();
+  auto  portal = world.takeNetPortal();
+  if(!session.isHost()) {
+    const NetEntityId id = world.netEntities().id(*world.player());
+    if(portal && id)
+      session.sendPortal({0, id.value, st.world, portal->world, portal->wayPoint});
+    return;
+    }
+
+  std::vector<NetSession::PlayerPortal> asked;
+  if(portal)
+    asked.push_back({session.playerId(), 0, st.world, portal->world, portal->wayPoint});
+  for(auto& p:session.takePortals())
+    if(p.world==st.world)
+      asked.push_back(std::move(p));
+
+  for(auto& p:asked) {
+    if(st.leaving)
+      return; // on the way already
+    Npc* who = world.netPlayer(p.playerId);
+    if(who==nullptr)
+      continue;
+    if(!isWorldFile(p.name)) {
+      Log::e("multiplayer: no world ", p.name, " for ", who->displayName(), " to go to");
       continue;
       }
-    auto& font = Resources::font(n.font, Resources::FontType::Normal, 1);
-    Gothic::inst().onPrintScreen(n.text, n.x, n.y, n.time, font);
+    std::vector<std::string_view> away;
+    for(auto& [pid,name]:session.playerList()) {
+      Npc* npc = world.netPlayer(pid);
+      if(npc==nullptr || npc->qDistTo(*who)>NetWorldSync::PortalGather*NetWorldSync::PortalGather)
+        away.push_back(name);
+      }
+    if(!away.empty()) {
+      const uint64_t now = Application::tickCount();
+      if(st.gatherToldAt!=0 && now-st.gatherToldAt<NetWorldSync::GatherNoticeMs)
+        continue;
+      st.gatherToldAt = now;
+      std::string text = std::string(session.playerName(p.playerId)) + " waits at the passage: everybody has to come (";
+      for(size_t i=0; i<away.size(); ++i) {
+        if(i>0)
+          text += ", ";
+        text += away[i];
+        }
+      text += ")";
+      NetProtocol::ScriptNotice n;
+      n.kind = NetProtocol::ScriptNotice::Kind::Print;
+      n.text = text.substr(0, NetProtocol::MaxNoticeLength);
+      n.font = "FONT_OLD_10_WHITE.TGA";
+      n.time = 3;
+      for(auto& [pid,name]:session.playerList()) {
+        if(pid==session.playerId())
+          showNotice(n); else
+          session.sendNotice(pid, n);
+        }
+      continue;
+      }
+    Log::i("multiplayer: everybody goes to ", p.name, " ", p.wayPoint);
+    st.leaving = true;
+    session.setArrival(p.wayPoint);
+    world.netChangeWorld(p.name, p.wayPoint);
     }
   }
 
@@ -1506,6 +1593,7 @@ void NetWorldSync::tick(NetSession* session, World& world) {
     world.removeRemotePlayer(id);
 
   if(!online || world.player()==nullptr) {
+    world.takeNetPortal(); // nobody to ask
     world.takeNetHits(); // nobody to send them to
     world.takeNetNotices();
     world.takeNetStatShift();
@@ -1547,4 +1635,5 @@ void NetWorldSync::tick(NetSession* session, World& world) {
     sendStats(*session, world); else
     receiveStats(*session, world);
   syncNotices(*session, world);
+  syncPortals(*session, world);
   }

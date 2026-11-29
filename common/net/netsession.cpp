@@ -110,10 +110,46 @@ NetSession::WorldId NetSession::attachWorld(std::string_view name) {
   if(++lastWorld==NoWorld)
     ++lastWorld;
   curWorld = lastWorld;
-  worlds[curWorld].name = wname.empty() ? std::string("?") : wname;
+  auto& next = worlds[curWorld];
+  next.name    = wname.empty() ? std::string("?") : wname;
+  next.arrival = std::exchange(nextArrival, std::string());
   npcSent.clear();
-  sendOthers(NetTransport::InvalidPeer, WorldInfo{curWorld, worlds[curWorld].name});
+  states.clear(); // where the characters were in the old world
+  sendOthers(NetTransport::InvalidPeer, ChangeWorld{curWorld, next.name, next.arrival});
   return curWorld;
+  }
+
+bool NetSession::sendPortal(const PlayerPortal& p) {
+  const uint64_t now = nowMs();
+  if(server || st!=State::Online || p.entityId==0 || p.name.empty())
+    return false;
+  if(portalSentAt!=0 && now-portalSentAt<PortalIntervalMs)
+    return false;
+  portalSentAt = now;
+  PlayerPortal msg = p;
+  msg.playerId = self;
+  send(hostPeer, msg);
+  return true;
+  }
+
+auto NetSession::takePortals() -> std::vector<PlayerPortal> {
+  return std::exchange(portals, {});
+  }
+
+void NetSession::setArrival(std::string_view wayPoint) {
+  if(server)
+    nextArrival = std::string(wayPoint.substr(0, MaxWayPointLength));
+  }
+
+auto NetSession::arrival(WorldId w) const -> std::string_view {
+  auto it = worlds.find(w);
+  if(it==worlds.end())
+    return {};
+  return it->second.arrival;
+  }
+
+auto NetSession::takeWorldChange() -> std::optional<ChangeWorld> {
+  return std::exchange(worldChange, std::nullopt);
   }
 
 NetSession::WorldId NetSession::playerWorld(PlayerId id) const {
@@ -604,6 +640,8 @@ void NetSession::clearWorld() {
   statsSent.clear();
   ownStats.reset();
   statChanges.clear();
+  portals.clear();
+  worldChange.reset();
   for(auto& [id,w]:worlds) {
     if(!w.entities.empty())
       ++entityVersion;
@@ -631,6 +669,7 @@ void NetSession::forgetPlayer(PlayerId id) {
   std::erase_if(attacks,    [id](const PlayerAttack& a){ return a.playerId==id; });
   std::erase_if(itemEvents, [id](const PlayerItem&   e){ return e.playerId==id; });
   std::erase_if(mobEvents,  [id](const PlayerMob&    e){ return e.playerId==id; });
+  std::erase_if(portals,    [id](const PlayerPortal& e){ return e.playerId==id; });
   }
 
 void NetSession::poll(uint32_t timeoutMs) {
@@ -721,6 +760,17 @@ void NetSession::hostEvent(const NetTransport::Event& e) {
     PlayerStatChange m = *c;
     m.playerId = from;
     statChanges.push_back(m);
+    return;
+    }
+  if(auto p = std::get_if<PlayerPortal>(&*msg)) {
+    // a player walks into passages only with its own character, in the world it is in
+    auto av = avatars.find(from);
+    if(av==avatars.end() || av->second.entityId!=p->entityId || p->world!=playerWorld(from) ||
+       portals.size()>=MaxPending)
+      return;
+    PlayerPortal m = *p;
+    m.playerId = from;
+    portals.push_back(std::move(m));
     return;
     }
   if(auto mob = std::get_if<PlayerMob>(&*msg)) {
@@ -827,6 +877,26 @@ void NetSession::clientEvent(const NetTransport::Event& e) {
     worldJoined    = true;
     players[self]  = name;
     notify("Joined the game as " + name + ", players online: " + std::to_string(players.size()));
+    return;
+    }
+  if(auto m = std::get_if<ChangeWorld>(&*msg)) {
+    if(st!=State::Online)
+      return;
+    // what this player had of the world it leaves is no more
+    if(auto w = worlds.find(curWorld); w!=worlds.end()) {
+      if(!w->second.entities.empty())
+        ++entityVersion;
+      w->second.entities.clear();
+      w->second.mobs.clear();
+      }
+    npcStates.clear();
+    mobChanges.clear();
+    mobAnswers.clear();
+    curWorld = m->world;
+    auto& w  = worlds[curWorld];
+    w.name    = m->name;
+    w.arrival = m->wayPoint;
+    worldChange = *m;
     return;
     }
   if(auto m = std::get_if<WorldInfo>(&*msg)) {

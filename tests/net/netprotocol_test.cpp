@@ -62,6 +62,25 @@ void testEncoding() {
   check(!decode(noWorldInfo.data(), noWorldInfo.size()), "WorldInfo without world is refused");
   auto noNameInfo = encode(WorldInfo{5, ""});
   check(!decode(noNameInfo.data(), noNameInfo.size()), "WorldInfo without name is refused");
+  // passages (MP-31)
+  auto portal = roundTrip(PlayerPortal{2, 17, 1, "ADDONWORLD.ZEN", "ADW_ENTRANCE"}, s);
+  check(portal!=nullptr && portal->playerId==2 && portal->entityId==17 && portal->world==1 &&
+        portal->name=="ADDONWORLD.ZEN" && portal->wayPoint=="ADW_ENTRANCE", "PlayerPortal round trip");
+  auto noIdPortal = encode(PlayerPortal{2, 0, 1, "ADDONWORLD.ZEN", ""});
+  check(!decode(noIdPortal.data(), noIdPortal.size()), "PlayerPortal without character is refused");
+  auto noWorldPortal = encode(PlayerPortal{2, 17, NoWorld, "ADDONWORLD.ZEN", ""});
+  check(!decode(noWorldPortal.data(), noWorldPortal.size()), "PlayerPortal without world is refused");
+  auto noNamePortal = encode(PlayerPortal{2, 17, 1, "", ""});
+  check(!decode(noNamePortal.data(), noNamePortal.size()), "PlayerPortal without a world to go to is refused");
+  auto change = roundTrip(ChangeWorld{3, "OLDWORLD.ZEN", ""}, s);
+  check(change!=nullptr && change->world==3 && change->name=="OLDWORLD.ZEN" && change->wayPoint.empty(),
+        "ChangeWorld round trip");
+  auto noWorldChange = encode(ChangeWorld{NoWorld, "OLDWORLD.ZEN", ""});
+  check(!decode(noWorldChange.data(), noWorldChange.size()), "ChangeWorld without world is refused");
+  auto noNameChange = encode(ChangeWorld{3, "", "WP"});
+  check(!decode(noNameChange.data(), noNameChange.size()), "ChangeWorld without name is refused");
+  auto longWp = roundTrip(ChangeWorld{3, "OLDWORLD.ZEN", std::string(MaxWayPointLength+10, 'W')}, s);
+  check(longWp!=nullptr && longWp->wayPoint.size()==MaxWayPointLength, "ChangeWorld waypoint is limited");
   auto noWorldSpawn = encode(PlayerSpawn{4, 17, NoWorld});
   check(!decode(noWorldSpawn.data(), noWorldSpawn.size()), "PlayerSpawn without world is refused");
   auto noWorldEnt = encode(SpawnEntity{21, NoWorld, EntityKind::Npc, 0x1234});
