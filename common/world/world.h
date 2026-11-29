@@ -17,6 +17,7 @@
 #include "game/gamescript.h"
 #include "physics/dynamicworld.h"
 #include "net/netinterpolator.h"
+#include "net/networldsync.h"
 #include "worldobjects.h"
 #include "worldsound.h"
 #include "waypoint.h"
@@ -271,6 +272,8 @@ class World final {
     // multiplayer client: the host's changes of the mobs the local hero was using when they came, by mob; applied once
     // it lets go of them
     auto                 netMobsDeferred() -> std::map<uint32_t,NetProtocol::MobState>& { return netMobWait; }
+    // Multiplayer: what NetWorldSync keeps of this world from frame to frame (MP-38)
+    auto                 netSync() -> NetWorldSync::State&;
     size_t               itemCount() const;
     auto                 takeItem   (Item& it) -> std::unique_ptr<Item>;
     void                 removeItem (Item& it);
@@ -333,6 +336,7 @@ class World final {
     std::map<uint32_t,NetProtocol::MobState> netMobWait;
     uint64_t                              netNpcsVer = uint64_t(-1);
     std::map<uint32_t,NetNpc>             netNpcMotion;
+    std::unique_ptr<NetWorldSync::State>  netSyncState;
 
     std::unique_ptr<DynamicWorld>         wdynamic;
     std::unique_ptr<WorldView>            wview;

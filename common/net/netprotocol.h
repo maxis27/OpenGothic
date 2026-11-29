@@ -20,7 +20,7 @@
 namespace NetProtocol {
 
   // bump on every incompatible change of any message
-  constexpr uint16_t Version = 18;
+  constexpr uint16_t Version = 19;
   // "OGMP", identifies OpenGothic multiplayer traffic
   constexpr uint32_t Magic   = 0x504D474F;
 
@@ -35,6 +35,15 @@ namespace NetProtocol {
   constexpr size_t   MaxWorldLength = 64;
   constexpr size_t   MaxChatLength  = 512;
   constexpr size_t   MaxReasonLength = 256;
+
+  // A world of the server (MP-38). The server gives every world it loads a new id, a world loaded again (another
+  // visit) too, so that what is still under way for an earlier one is told apart. Every message about the contents of
+  // a world carries its id, or names an entity: entity ids are unique in the whole session, across all of its worlds.
+  // A client follows only the world its player is in and ignores the others; the server ignores what a player sends
+  // about a world its character is not in. Today the server has one world at a time; later players may be in
+  // different worlds at once (parallel worlds, MP-39..MP-41).
+  using WorldId = uint16_t;
+  constexpr WorldId NoWorld = 0;
 
   enum class MsgType : uint8_t {
     Hello   = 1,
@@ -60,6 +69,7 @@ namespace NetProtocol {
     PlayerStats  = 21,
     PlayerStatChange = 22,
     ScriptNotice = 23,
+    WorldInfo    = 24,
     };
 
   enum class RejectReason : uint8_t {
@@ -75,11 +85,20 @@ namespace NetProtocol {
     std::string name;
     };
 
-  // server -> client, handshake accepted
+  // server -> client, handshake accepted: the client's player is in world worldId, named worldName (MP-38)
   struct Welcome {
     uint32_t    playerId   = 0;
     std::string worldName;
     uint64_t    serverTick = 0;
+    WorldId     worldId    = NoWorld; // never NoWorld
+    };
+
+  // server -> client, reliable: world id of the server is the world named name (MP-38). Sent to every client when the
+  // server loads a world, and to a newcomer right after Welcome for every other world of the server, before anything
+  // that refers to it.
+  struct WorldInfo {
+    WorldId     world = NoWorld; // never NoWorld
+    std::string name;            // never empty
     };
 
   // server -> client, handshake refused; the server disconnects right after
@@ -120,6 +139,7 @@ namespace NetProtocol {
       };
     uint32_t    playerId = 0;
     uint32_t    entityId = 0;
+    WorldId     world    = NoWorld; // the world the character is in (MP-38), never NoWorld
     float       x = 0, y = 0, z = 0;
     float       rotation = 0;
     uint8_t     flags    = 0;   // Flag
@@ -235,6 +255,7 @@ namespace NetProtocol {
       ItemFlags   = Dynamic,
       };
     uint32_t    entityId = 0;   // never 0
+    WorldId     world    = NoWorld; // never NoWorld (MP-38)
     EntityKind  kind     = EntityKind::Npc;
     uint32_t    instance = 0;   // script symbol of the instance (C_NPC, C_ITEM) the entity is made from, never 0
     float       x = 0, y = 0, z = 0;
@@ -249,6 +270,7 @@ namespace NetProtocol {
   // server -> client, reliable: the entity is gone from the server's world, e.g. removed by the scripts
   struct DespawnEntity {
     uint32_t    entityId = 0;   // never 0
+    WorldId     world    = NoWorld; // never NoWorld (MP-38)
     };
 
   // npcs in one NpcStates packet (the sender splits them to stay under the MTU)
@@ -277,6 +299,7 @@ namespace NetProtocol {
   // changed lately (and each of them at least once a second); seq grows with every NpcStates of the server,
   // time is the server's session clock in ms, like PlayerState::time
   struct NpcStates {
+    WorldId               world = NoWorld; // never NoWorld (MP-38)
     uint32_t              seq  = 0;
     uint32_t              time = 0;
     std::vector<NpcState> npcs; // at most MaxNpcStates
@@ -388,6 +411,7 @@ namespace NetProtocol {
       Cracked  = 1<<0, // the lock is open (picked, or opened with the key): nobody needs to pick it again
       AllFlags = (1<<1)-1,
       };
+    WorldId     world    = NoWorld; // never NoWorld (MP-38): mob ids are the ones of the world's file
     uint32_t    mob      = 0;
     int32_t     state    = NoMobState; // NoMobState..MaxMobState
     uint8_t     flags    = 0;   // Flag
@@ -412,6 +436,7 @@ namespace NetProtocol {
   struct PlayerMob {
     uint32_t    playerId = 0;
     uint32_t    entityId = 0;   // the character (PlayerSpawn::entityId)
+    WorldId     world    = NoWorld; // the world of the mob, never NoWorld (MP-38)
     uint32_t    mob      = 0;
     MobMove     move     = MobMove::State;
     int32_t     state    = NoMobState; // State: NoMobState..MaxMobState; NoMobState otherwise
@@ -424,6 +449,7 @@ namespace NetProtocol {
   // server -> player, reliable: the answer to the player's Take: how many of the items were still in the container and
   // are the player's now; the player gives the rest back (its character has taken them already)
   struct MobTaken {
+    WorldId     world    = NoWorld; // the world of the mob, never NoWorld (MP-38)
     uint32_t    mob      = 0;
     uint32_t    instance = 0;   // never 0
     uint32_t    count    = 0;   // asked for, 1..MaxInventoryCount
@@ -498,7 +524,8 @@ namespace NetProtocol {
 
   using Message = std::variant<Hello,Welcome,Reject,Chat,PlayerJoined,PlayerLeft,PlayerSpawn,PlayerState,WorldTime,
                                PlayerAttack,Hit,SpawnEntity,DespawnEntity,NpcStates,PlayerItem,ItemTaken,
-                               PlayerInventory,MobState,PlayerMob,MobTaken,PlayerStats,PlayerStatChange,ScriptNotice>;
+                               PlayerInventory,MobState,PlayerMob,MobTaken,PlayerStats,PlayerStatChange,ScriptNotice,
+                               WorldInfo>;
 
   std::vector<uint8_t> encode(const Message& msg);
   // Returns nothing for truncated, oversized or unknown packets.

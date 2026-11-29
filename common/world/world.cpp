@@ -128,6 +128,12 @@ World::World(GameSession& game, std::string_view file, bool startup, std::functi
 World::~World() {
   }
 
+NetWorldSync::State& World::netSync() {
+  if(netSyncState==nullptr)
+    netSyncState = std::make_unique<NetWorldSync::State>();
+  return *netSyncState;
+  }
+
 void World::createPlayer(std::string_view cls) {
   size_t id = script().findSymbolIndex(cls);
   if(id==size_t(-1))

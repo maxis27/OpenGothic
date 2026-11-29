@@ -79,6 +79,13 @@ void write(Writer& w, const Welcome& m) {
   w.u32(m.playerId);
   w.str(m.worldName, MaxWorldLength);
   w.u64(m.serverTick);
+  w.u16(m.worldId);
+  }
+
+void write(Writer& w, const WorldInfo& m) {
+  w.u8 (uint8_t(MsgType::WorldInfo));
+  w.u16(m.world);
+  w.str(m.name, MaxWorldLength);
   }
 
 void write(Writer& w, const Reject& m) {
@@ -109,6 +116,7 @@ void write(Writer& w, const PlayerSpawn& m) {
   w.u8 (uint8_t(MsgType::PlayerSpawn));
   w.u32(m.playerId);
   w.u32(m.entityId);
+  w.u16(m.world);
   w.f32(m.x);
   w.f32(m.y);
   w.f32(m.z);
@@ -169,6 +177,7 @@ void write(Writer& w, const Hit& m) {
 void write(Writer& w, const SpawnEntity& m) {
   w.u8 (uint8_t(MsgType::SpawnEntity));
   w.u32(m.entityId);
+  w.u16(m.world);
   w.u8 (uint8_t(m.kind));
   w.u32(m.instance);
   w.f32(m.x);
@@ -187,11 +196,13 @@ void write(Writer& w, const SpawnEntity& m) {
 void write(Writer& w, const DespawnEntity& m) {
   w.u8 (uint8_t(MsgType::DespawnEntity));
   w.u32(m.entityId);
+  w.u16(m.world);
   }
 
 void write(Writer& w, const NpcStates& m) {
   const size_t count = m.npcs.size()<MaxNpcStates ? m.npcs.size() : MaxNpcStates;
   w.u8 (uint8_t(MsgType::NpcStates));
+  w.u16(m.world);
   w.u32(m.seq);
   w.u32(m.time);
   w.u8 (uint8_t(count));
@@ -263,6 +274,7 @@ void writeMobItems(Writer& w, const std::vector<MobItem>& items) {
 
 void write(Writer& w, const MobState& m) {
   w.u8 (uint8_t(MsgType::MobState));
+  w.u16(m.world);
   w.u32(m.mob);
   w.u32(uint32_t(m.state));
   w.u8 (m.flags);
@@ -275,6 +287,7 @@ void write(Writer& w, const PlayerMob& m) {
   w.u8 (uint8_t(MsgType::PlayerMob));
   w.u32(m.playerId);
   w.u32(m.entityId);
+  w.u16(m.world);
   w.u32(m.mob);
   w.u8 (uint8_t(m.move));
   w.u32(uint32_t(m.state));
@@ -286,6 +299,7 @@ void write(Writer& w, const PlayerMob& m) {
 
 void write(Writer& w, const MobTaken& m) {
   w.u8 (uint8_t(MsgType::MobTaken));
+  w.u16(m.world);
   w.u32(m.mob);
   w.u32(m.instance);
   w.u32(m.count);
@@ -397,7 +411,15 @@ std::optional<Message> readHello(Reader& r) {
 
 std::optional<Message> readWelcome(Reader& r) {
   Welcome m;
-  if(!r.u32(m.playerId) || !r.str(m.worldName, MaxWorldLength) || !r.u64(m.serverTick) || !r.atEnd())
+  if(!r.u32(m.playerId) || !r.str(m.worldName, MaxWorldLength) || !r.u64(m.serverTick) ||
+     !r.u16(m.worldId) || m.worldId==NoWorld || !r.atEnd())
+    return std::nullopt;
+  return m;
+  }
+
+std::optional<Message> readWorldInfo(Reader& r) {
+  WorldInfo m;
+  if(!r.u16(m.world) || m.world==NoWorld || !r.str(m.name, MaxWorldLength) || m.name.empty() || !r.atEnd())
     return std::nullopt;
   return m;
   }
@@ -435,7 +457,7 @@ std::optional<Message> readPlayerLeft(Reader& r) {
 
 std::optional<Message> readPlayerSpawn(Reader& r) {
   PlayerSpawn m;
-  if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 ||
+  if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u16(m.world) || m.world==NoWorld ||
      !r.f32(m.x) || !r.f32(m.y) || !r.f32(m.z) || !r.f32(m.rotation) ||
      !r.u8(m.flags) || (m.flags & ~PlayerSpawn::AllFlags)!=0 || !r.atEnd())
     return std::nullopt;
@@ -502,7 +524,7 @@ std::optional<Message> readSpawnEntity(Reader& r) {
   SpawnEntity m;
   uint8_t     kind = 0;
   uint32_t    hp   = 0;
-  if(!r.u32(m.entityId) || m.entityId==0 || !r.u8(kind) ||
+  if(!r.u32(m.entityId) || m.entityId==0 || !r.u16(m.world) || m.world==NoWorld || !r.u8(kind) ||
      (kind!=uint8_t(EntityKind::Npc) && kind!=uint8_t(EntityKind::Item)) ||
      !r.u32(m.instance) || m.instance==0 ||
      !r.f32(m.x) || !r.f32(m.y) || !r.f32(m.z) || !r.f32(m.rotation) || !r.u32(hp) ||
@@ -529,7 +551,7 @@ std::optional<Message> readSpawnEntity(Reader& r) {
 
 std::optional<Message> readDespawnEntity(Reader& r) {
   DespawnEntity m;
-  if(!r.u32(m.entityId) || m.entityId==0 || !r.atEnd())
+  if(!r.u32(m.entityId) || m.entityId==0 || !r.u16(m.world) || m.world==NoWorld || !r.atEnd())
     return std::nullopt;
   return m;
   }
@@ -610,7 +632,8 @@ bool readMobTrigger(Reader& r, MobTrigger& t) {
 std::optional<Message> readMobStateMsg(Reader& r) {
   MobState m;
   uint16_t count = 0;
-  if(!r.u32(m.mob) || !readMobState(r, m.state) || !r.u8(m.flags) || (m.flags & ~MobState::AllFlags)!=0 ||
+  if(!r.u16(m.world) || m.world==NoWorld ||
+     !r.u32(m.mob) || !readMobState(r, m.state) || !r.u8(m.flags) || (m.flags & ~MobState::AllFlags)!=0 ||
      !readMobTrigger(r, m.trigger) || !r.u32(m.by) || !r.u16(count) || count>MaxInventoryItems)
     return std::nullopt;
   m.items.resize(count);
@@ -629,7 +652,8 @@ std::optional<Message> readMobStateMsg(Reader& r) {
 std::optional<Message> readPlayerMob(Reader& r) {
   PlayerMob m;
   uint8_t   move = 0;
-  if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u32(m.mob) ||
+  if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u16(m.world) || m.world==NoWorld ||
+     !r.u32(m.mob) ||
      !r.u8(move) || move<uint8_t(MobMove::State) || move>uint8_t(MobMove::Put) ||
      !readMobState(r, m.state) || !r.u8(m.flags) || (m.flags & ~MobState::AllFlags)!=0 ||
      !readMobTrigger(r, m.trigger) || !r.u32(m.instance) || !r.u32(m.count) || !r.atEnd())
@@ -648,7 +672,7 @@ std::optional<Message> readPlayerMob(Reader& r) {
 
 std::optional<Message> readMobTaken(Reader& r) {
   MobTaken m;
-  if(!r.u32(m.mob) || !r.u32(m.instance) || m.instance==0 || !r.u32(m.count) || m.count==0 ||
+  if(!r.u16(m.world) || m.world==NoWorld || !r.u32(m.mob) || !r.u32(m.instance) || m.instance==0 || !r.u32(m.count) || m.count==0 ||
      m.count>MaxInventoryCount || !r.u32(m.granted) || m.granted>m.count || !r.atEnd())
     return std::nullopt;
   return m;
@@ -657,7 +681,7 @@ std::optional<Message> readMobTaken(Reader& r) {
 std::optional<Message> readNpcStates(Reader& r) {
   NpcStates m;
   uint8_t   count = 0;
-  if(!r.u32(m.seq) || !r.u32(m.time) || !r.u8(count))
+  if(!r.u16(m.world) || m.world==NoWorld || !r.u32(m.seq) || !r.u32(m.time) || !r.u8(count))
     return std::nullopt;
   m.npcs.resize(count);
   for(auto& n:m.npcs) {
@@ -727,6 +751,7 @@ std::optional<Message> NetProtocol::decode(const uint8_t* data, size_t size) {
     case MsgType::PlayerStats:  return readPlayerStats(r);
     case MsgType::PlayerStatChange: return readPlayerStatChange(r);
     case MsgType::ScriptNotice: return readScriptNotice(r);
+    case MsgType::WorldInfo:    return readWorldInfo(r);
     }
   return std::nullopt;
   }
