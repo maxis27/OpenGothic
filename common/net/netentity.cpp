@@ -1,5 +1,12 @@
 #include "netentity.h"
 
+#include <atomic>
+
+namespace {
+// next id a host hands out, shared by the registries of all worlds (loaded in the background too)
+std::atomic<uint32_t> nextId{1};
+}
+
 NetEntityId NetEntityRegistry::add(Npc& npc) {
   return allocate(Kind::Npc,&npc);
   }
@@ -64,10 +71,9 @@ NetEntityId NetEntityRegistry::allocate(Kind k, void* ptr) {
   if(auto prev = find(ptr))
     return prev;
   // ids of bound (client) entries may lie ahead of the counter; skip them and never hand out 0
-  NetEntityId id{nextId};
+  NetEntityId id{nextId.fetch_add(1)};
   while(!id || byId.find(id)!=byId.end())
-    ++id.value;
-  nextId = id.value+1;
+    id.value = nextId.fetch_add(1);
   byId [id]  = Entry{k,ptr};
   byPtr[ptr] = id;
   return id;

@@ -1,8 +1,15 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
+#include <map>
+#include <optional>
 
+#include "netprotocol.h"
+
+class Interactive;
 class NetSession;
+class Npc;
 class World;
 
 // Keeps the player characters of a World in line with a NetSession (listen server):
@@ -57,8 +64,13 @@ class World;
 //    gets what they showed and played for it (the experience, a level up and its sound). Killing another player gives
 //    none;
 //  - the host sends the time of day of its world, the clients take it over (MP-12);
-//  - characters of players who left are removed, all of them once the session is gone.
-// Called every frame. A newly loaded world has no remote players yet and is filled again.
+//  - characters of players who left are removed, all of them once the session is gone;
+//  - every world is attached to the session under a WorldId of its own (MP-38): what the world sends is about that
+//    world, what it takes is only what is about it, and only the players whose characters are in it get a copy of
+//    them in it. Today the host has one world at a time and every player is in it.
+// Called every frame, for every world of the game (today: the one). A newly loaded world has no remote players yet and
+// is filled again. Everything kept from one frame to the next is kept in the world (World::netSync), nothing in
+// global or static variables, so several worlds can be synced side by side (parallel worlds, MP-41).
 namespace NetWorldSync {
   // how long a player's character lies dead before the host brings it back
   constexpr uint64_t RespawnDelayMs = 5000;
@@ -68,4 +80,30 @@ namespace NetWorldSync {
   // how far from another player's character (on the host) a mob it uses can be, cm
   constexpr float    MobReach       = 1500.f;
   void tick(NetSession* session, World& world);
+
+  // What the sync keeps of one world from frame to frame (World::netSync); starts over with another session.
+  struct State final {
+    const NetSession*           session = nullptr;
+    // the session's id of the world, NoWorld until attached
+    NetProtocol::WorldId        world   = NetProtocol::NoWorld;
+
+    // host: since when each player's character in this world has been dead, by player
+    std::map<uint32_t,uint64_t> deadSince;
+    // host: the latest change of the stats of each player's character applied (PlayerStats::ack), by player
+    std::map<uint32_t,uint32_t> statAcks;
+
+    // client: the local hero, the attacks it had started (Npc::attackCount) when they were last looked at
+    const Npc*                  attackHero  = nullptr;
+    uint32_t                    attacksSent = 0;
+    // client: the local hero and the mob it is using or used last
+    const Npc*                  mobHero     = nullptr;
+    Interactive*                lastMob     = nullptr;
+    // client: the stats of the local hero as the host has them, and the changes its own world has made to them that
+    // the host hasn't applied yet (MP-29)
+    uint32_t                    ownEntity   = 0;
+    std::deque<NetProtocol::PlayerStatChange> ownPending;
+    NetProtocol::Stats          ownExpected;   // what the hero had at the end of the last frame
+    // client: NetSession::statsVersion the copies of the other players last took their stats over at
+    std::optional<uint64_t>     statsSeen;
+    };
   }

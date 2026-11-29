@@ -96,6 +96,21 @@ void testAutoAssign() {
   check(reg.autoAssign(),  "auto assign can be enabled");
   }
 
+void testWorlds() {
+  // two worlds of a session, and a world loaded again: the ids the host hands out never meet (MP-38)
+  Npc a, b;
+  NetEntityId ia, ib;
+  {
+  NetEntityRegistry khorinis, jharkendar;
+  ia = khorinis.add(a);
+  ib = jharkendar.add(b);
+  check(ia!=ib, "registries of different worlds hand out different ids");
+  }
+  NetEntityRegistry again;
+  auto ic = again.add(a);
+  check(ic!=ia && ic!=ib, "a world loaded again doesn't reuse ids");
+  }
+
 }
 
 int main() {
@@ -103,6 +118,7 @@ int main() {
   testRemove();
   testBind();
   testAutoAssign();
+  testWorlds();
   if(failures>0) {
     std::fprintf(stderr, "%d check(s) failed\n", failures);
     return 1;

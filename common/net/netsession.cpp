@@ -60,7 +60,8 @@ std::unique_ptr<NetSession> NetSession::host(uint16_t port, std::string_view nam
   std::unique_ptr<NetSession> s(new NetSession(true, name));
   if(!s->net.host(port, MaxPlayers-1))
     return nullptr;
-  s->world = std::string(world.substr(0, MaxWorldLength));
+  s->curWorld  = ++s->lastWorld;
+  s->worlds[s->curWorld].name = std::string(world.substr(0, MaxWorldLength));
   s->st    = State::Online;
   s->self  = HostPlayer;
   s->players[HostPlayer] = s->name;
@@ -82,6 +83,58 @@ std::string_view NetSession::playerName(PlayerId id) const {
   return it->second;
   }
 
+auto NetSession::worldName(WorldId id) const -> std::string_view {
+  auto it = worlds.find(id);
+  if(it==worlds.end())
+    return {};
+  return it->second.name;
+  }
+
+NetSession::WorldId NetSession::attachWorld(std::string_view name) {
+  if(!server)
+    return curWorld;
+  const std::string wname(name.substr(0, MaxWorldLength));
+  if(!std::exchange(curAttached, true)) {
+    // the world the session was created for, loaded now; under the name the game has for it
+    auto& w = worlds[curWorld];
+    if(!wname.empty() && w.name!=wname) {
+      w.name = wname;
+      sendOthers(NetTransport::InvalidPeer, WorldInfo{curWorld, wname});
+      }
+    return curWorld;
+    }
+  // one world at a time for now: the previous one is gone, with the characters in it; the players' characters are
+  // spawned again in the new one, as before there were world ids
+  worlds.erase(curWorld);
+  avatars.clear();
+  if(++lastWorld==NoWorld)
+    ++lastWorld;
+  curWorld = lastWorld;
+  worlds[curWorld].name = wname.empty() ? std::string("?") : wname;
+  npcSent.clear();
+  sendOthers(NetTransport::InvalidPeer, WorldInfo{curWorld, worlds[curWorld].name});
+  return curWorld;
+  }
+
+NetSession::WorldId NetSession::playerWorld(PlayerId id) const {
+  auto it = avatars.find(id);
+  if(it!=avatars.end() && it->second.world!=NoWorld)
+    return it->second.world;
+  return (server || id==self) ? curWorld : NoWorld;
+  }
+
+auto NetSession::entities(WorldId w) const -> const std::map<uint32_t,Entity>& {
+  static const std::map<uint32_t,Entity> none;
+  auto it = worlds.find(w);
+  return it==worlds.end() ? none : it->second.entities;
+  }
+
+auto NetSession::mobs(WorldId w) const -> const std::map<uint32_t,MobState>& {
+  static const std::map<uint32_t,MobState> none;
+  auto it = worlds.find(w);
+  return it==worlds.end() ? none : it->second.mobs;
+  }
+
 auto NetSession::avatar(PlayerId id) const -> const Avatar* {
   auto it = avatars.find(id);
   if(it==avatars.end())
@@ -92,11 +145,16 @@ auto NetSession::avatar(PlayerId id) const -> const Avatar* {
 void NetSession::setAvatar(const Avatar& a) {
   if(!server || players.count(a.playerId)==0 || a.entityId==0)
     return;
+  Avatar next = a;
+  if(next.world==NoWorld)
+    next.world = curWorld;
   auto it = avatars.find(a.playerId);
-  if(it!=avatars.end() && it->second.entityId==a.entityId)
+  if(it!=avatars.end() && it->second.entityId==next.entityId && it->second.world==next.world)
     return; // already known to everyone; movement is not sent here
-  avatars[a.playerId] = a;
-  sendOthers(NetTransport::InvalidPeer, a);
+  if(it!=avatars.end() && it->second.world!=next.world)
+    npcSent.erase(a.playerId); // what its player had of the npcs of the old world is no news in the new one
+  avatars[a.playerId] = next;
+  sendOthers(NetTransport::InvalidPeer, next);
   }
 
 bool NetSession::sendPlayerState(const PlayerState& s) {
@@ -110,7 +168,7 @@ bool NetSession::sendPlayerState(const PlayerState& s) {
   stateSent    = now;
   // lost states aren't resent: the next one replaces them anyway
   if(server)
-    sendOthers(NetTransport::InvalidPeer, msg, NetTransport::Unreliable); else
+    sendWorld(playerWorld(self), NetTransport::InvalidPeer, msg, NetTransport::Unreliable); else
     send(hostPeer, msg, NetTransport::Unreliable);
   return true;
   }
@@ -132,7 +190,7 @@ void NetSession::onPlayerState(PlayerId from, PlayerState s, NetTransport::PeerI
     return;
   states[from] = s;
   if(server)
-    sendOthers(peer, s, NetTransport::Unreliable);
+    sendWorld(playerWorld(from), peer, s, NetTransport::Unreliable);
   }
 
 bool NetSession::sendAttack(const PlayerAttack& a) {
@@ -142,7 +200,7 @@ bool NetSession::sendAttack(const PlayerAttack& a) {
   msg.playerId = self;
   msg.time     = uint32_t(nowMs()-startTime);
   if(server)
-    sendOthers(NetTransport::InvalidPeer, msg); else
+    sendWorld(playerWorld(self), NetTransport::InvalidPeer, msg); else
     send(hostPeer, msg);
   return true;
   }
@@ -164,7 +222,7 @@ void NetSession::onAttack(PlayerId from, PlayerAttack a, NetTransport::PeerId pe
   if(attacks.size()<MaxPending)
     attacks.push_back(a);
   if(server)
-    sendOthers(peer, a);
+    sendWorld(playerWorld(from), peer, a);
   }
 
 bool NetSession::sendItem(const PlayerItem& e) {
@@ -174,7 +232,7 @@ bool NetSession::sendItem(const PlayerItem& e) {
   msg.playerId = self;
   msg.time     = uint32_t(nowMs()-startTime);
   if(server)
-    sendOthers(NetTransport::InvalidPeer, msg); else
+    sendWorld(playerWorld(self), NetTransport::InvalidPeer, msg); else
     send(hostPeer, msg);
   return true;
   }
@@ -196,7 +254,7 @@ void NetSession::onItem(PlayerId from, PlayerItem e, NetTransport::PeerId peer) 
   if(itemEvents.size()<MaxPending)
     itemEvents.push_back(e);
   if(server)
-    sendOthers(peer, e);
+    sendWorld(playerWorld(from), peer, e);
   }
 
 bool NetSession::sendInventory(const PlayerInventory& inv) {
@@ -286,6 +344,12 @@ bool NetSession::sendStatChange(const PlayerStatChange& c) {
   return true;
   }
 
+uint32_t NetSession::nextStatChangeSeq() {
+  if(++statSeq==0)
+    ++statSeq;
+  return statSeq;
+  }
+
 auto NetSession::takeStatChanges() -> std::vector<PlayerStatChange> {
   return std::exchange(statChanges, {});
   }
@@ -305,6 +369,10 @@ auto NetSession::takeAnswers() -> std::vector<ItemTaken> {
 void NetSession::setMob(const MobState& m) {
   if(!server)
     return;
+  auto w = worlds.find(m.world);
+  if(w==worlds.end())
+    return;
+  auto& mobMap = w->second.mobs;
   MobState keep = m;
   keep.trigger = MobTrigger::None;
   keep.by      = 0;
@@ -314,7 +382,7 @@ void NetSession::setMob(const MobState& m) {
     return;
   mobMap[m.mob] = std::move(keep);
   if(st==State::Online)
-    sendOthers(NetTransport::InvalidPeer, m);
+    sendWorld(m.world, NetTransport::InvalidPeer, m);
   }
 
 auto NetSession::takeMobChanges() -> std::vector<MobState> {
@@ -358,10 +426,10 @@ auto NetSession::takeNotices() -> std::vector<ScriptNotice> {
   return std::exchange(notices, {});
   }
 
-void NetSession::sendHit(const Hit& h) {
+void NetSession::sendHit(WorldId w, const Hit& h) {
   if(!server || st!=State::Online || h.target==0)
     return;
-  sendOthers(NetTransport::InvalidPeer, h);
+  sendWorld(w, NetTransport::InvalidPeer, h);
   }
 
 auto NetSession::takeHits() -> std::vector<Hit> {
@@ -386,9 +454,9 @@ void NetSession::setWorldTime(int64_t time) {
   }
 
 auto NetSession::takeJoinedWorld() -> std::optional<std::string> {
-  if(!std::exchange(worldJoined, false) || world.empty())
+  if(!std::exchange(worldJoined, false) || worldName().empty())
     return std::nullopt;
-  return world;
+  return std::string(worldName());
   }
 
 auto NetSession::takeWorldTime() -> std::optional<int64_t> {
@@ -397,9 +465,15 @@ auto NetSession::takeWorldTime() -> std::optional<int64_t> {
   return std::exchange(worldTime, std::nullopt);
   }
 
-void NetSession::setEntities(std::vector<Entity> list) {
+void NetSession::setEntities(WorldId w, std::vector<Entity> list) {
   if(!server)
     return;
+  auto wd = worlds.find(w);
+  if(wd==worlds.end())
+    return;
+  auto& entityMap = wd->second.entities;
+  for(auto& e:list)
+    e.world = w;
   std::sort(list.begin(), list.end(), [](const Entity& a, const Entity& b){ return a.entityId<b.entityId; });
   // both sorted by id: one walk finds the new, the replaced and the gone ones
   auto old = entityMap.begin();
@@ -408,40 +482,46 @@ void NetSession::setEntities(std::vector<Entity> list) {
     if(e.entityId==0 || e.instance==0 || (i>0 && list[i-1].entityId==e.entityId))
       continue;
     while(old!=entityMap.end() && old->first<e.entityId) {
-      sendOthers(NetTransport::InvalidPeer, DespawnEntity{old->first});
+      sendWorld(w, NetTransport::InvalidPeer, DespawnEntity{old->first, w});
       old = entityMap.erase(old);
       }
     if(old!=entityMap.end() && old->first==e.entityId) {
       const bool same = old->second.kind==e.kind && old->second.instance==e.instance;
       old->second = e;
       if(!same)
-        sendOthers(NetTransport::InvalidPeer, e);
+        sendWorld(w, NetTransport::InvalidPeer, e);
       ++old;
       continue;
       }
     entityMap.emplace_hint(old, e.entityId, e);
-    sendOthers(NetTransport::InvalidPeer, e);
+    sendWorld(w, NetTransport::InvalidPeer, e);
     }
   while(old!=entityMap.end()) {
-    sendOthers(NetTransport::InvalidPeer, DespawnEntity{old->first});
+    sendWorld(w, NetTransport::InvalidPeer, DespawnEntity{old->first, w});
     old = entityMap.erase(old);
     }
   }
 
-bool NetSession::npcStatesDue() const {
-  return server && st==State::Online && (npcSeq==0 || nowMs()-npcSentAt>=NpcStateIntervalMs);
+bool NetSession::npcStatesDue(WorldId w) const {
+  if(!server || st!=State::Online)
+    return false;
+  auto wd = worlds.find(w);
+  if(wd==worlds.end())
+    return false;
+  return wd->second.npcSeq==0 || nowMs()-wd->second.npcSentAt>=NpcStateIntervalMs;
   }
 
-void NetSession::setNpcStates(const std::vector<NpcState>& list) {
-  if(!npcStatesDue())
+void NetSession::setNpcStates(WorldId w, const std::vector<NpcState>& list) {
+  if(!npcStatesDue(w))
     return;
+  auto&          wd  = worlds[w];
   const uint64_t now = nowMs();
-  npcSentAt = now;
-  ++npcSeq;
+  wd.npcSentAt = now;
+  const uint32_t npcSeq = ++wd.npcSeq;
   const uint32_t time = uint32_t(now-startTime);
 
   for(auto& [peer,pid]:peers) {
-    if(pid==NoPlayer)
+    if(pid==NoPlayer || playerWorld(pid)!=w)
       continue;
     // the player's character: where its player last said it is, else where the host spawned it
     float px = 0, py = 0, pz = 0;
@@ -456,7 +536,8 @@ void NetSession::setNpcStates(const std::vector<NpcState>& list) {
 
     auto&     sent = npcSent[pid];
     NpcStates pkg;
-    size_t    size = 10;
+    pkg.world = w;
+    size_t    size = 12;
     auto flush = [&]() {
       if(pkg.npcs.empty())
         return;
@@ -465,7 +546,7 @@ void NetSession::setNpcStates(const std::vector<NpcState>& list) {
       // lost ones aren't resent as such: a change is repeated for NpcRepeatMs anyway
       send(peer, pkg, NetTransport::Unreliable);
       pkg.npcs.clear();
-      size = 10;
+      size = 12;
       };
 
     std::unordered_map<uint32_t,NpcSent> next;
@@ -523,12 +604,14 @@ void NetSession::clearWorld() {
   statsSent.clear();
   ownStats.reset();
   statChanges.clear();
-  if(!entityMap.empty())
-    ++entityVersion;
-  entityMap.clear();
+  for(auto& [id,w]:worlds) {
+    if(!w.entities.empty())
+      ++entityVersion;
+    w.entities.clear();
+    w.mobs.clear();
+    }
   npcSent.clear();
   npcStates.clear();
-  mobMap.clear();
   mobChanges.clear();
   mobEvents.clear();
   mobAnswers.clear();
@@ -645,6 +728,8 @@ void NetSession::hostEvent(const NetTransport::Event& e) {
     auto av = avatars.find(from);
     if(av==avatars.end() || av->second.entityId!=mob->entityId || mobEvents.size()>=MaxPending)
       return;
+    if(mob->world!=playerWorld(from))
+      return; // a mob of a world its character is not in (any more)
     PlayerMob m = *mob;
     m.playerId  = from;
     mobEvents.push_back(m);
@@ -671,7 +756,10 @@ void NetSession::onHello(NetTransport::PeerId peer, const Hello& hello) {
   // the newcomer learns who is here, then is welcomed; the others learn about the newcomer
   for(auto& [pid,pname]:players)
     send(peer, PlayerJoined{pid, pname});
-  send(peer, Welcome{id, world, nowMs()-startTime});
+  send(peer, Welcome{id, std::string(worldName()), nowMs()-startTime, curWorld});
+  for(auto& [wid,w]:worlds)
+    if(wid!=curWorld)
+      send(peer, WorldInfo{wid, w.name});
   for(auto a:avatars) {
     a.second.flags &= uint8_t(~Avatar::Respawn); // a newcomer spawns the characters, alive anyway
     send(peer, a.second);
@@ -682,10 +770,13 @@ void NetSession::onHello(NetTransport::PeerId peer, const Hello& hello) {
     send(peer, stats);
   if(worldTime)
     send(peer, WorldTime{*worldTime});
-  for(auto& [eid,e]:entityMap)
-    send(peer, e);
-  for(auto& [mob,m]:mobMap)
-    send(peer, m);
+  // the newcomer's character is spawned in the host's world
+  if(auto w = worlds.find(curWorld); w!=worlds.end()) {
+    for(auto& [eid,e]:w->second.entities)
+      send(peer, e);
+    for(auto& [mob,m]:w->second.mobs)
+      send(peer, m);
+    }
   sendOthers(peer, PlayerJoined{id, hello.name});
 
   peers[peer] = id;
@@ -731,10 +822,16 @@ void NetSession::clientEvent(const NetTransport::Event& e) {
       return;
     st             = State::Online;
     self           = m->playerId;
-    world          = m->worldName.substr(0, MaxWorldLength);
+    curWorld       = m->worldId;
+    worlds[curWorld].name = m->worldName.substr(0, MaxWorldLength);
     worldJoined    = true;
     players[self]  = name;
     notify("Joined the game as " + name + ", players online: " + std::to_string(players.size()));
+    return;
+    }
+  if(auto m = std::get_if<WorldInfo>(&*msg)) {
+    if(st==State::Online)
+      worlds[m->world].name = m->name;
     return;
     }
   if(auto m = std::get_if<PlayerJoined>(&*msg)) {
@@ -797,7 +894,7 @@ void NetSession::clientEvent(const NetTransport::Event& e) {
     return;
     }
   if(auto m = std::get_if<MobState>(&*msg)) {
-    if(st!=State::Online)
+    if(st!=State::Online || m->world!=curWorld)
       return;
     MobState change = *m;
     if(change.by==self)
@@ -808,11 +905,11 @@ void NetSession::clientEvent(const NetTransport::Event& e) {
     MobState keep = *m;
     keep.trigger = MobTrigger::None;
     keep.by      = 0;
-    mobMap[m->mob] = std::move(keep);
+    worlds[curWorld].mobs[m->mob] = std::move(keep);
     return;
     }
   if(auto m = std::get_if<MobTaken>(&*msg)) {
-    if(st==State::Online && mobAnswers.size()<MaxPending)
+    if(st==State::Online && m->world==curWorld && mobAnswers.size()<MaxPending)
       mobAnswers.push_back(*m);
     return;
     }
@@ -827,19 +924,19 @@ void NetSession::clientEvent(const NetTransport::Event& e) {
     return;
     }
   if(auto m = std::get_if<SpawnEntity>(&*msg)) {
-    if(st==State::Online) {
-      entityMap[m->entityId] = *m;
+    if(st==State::Online && m->world==curWorld) {
+      worlds[curWorld].entities[m->entityId] = *m;
       ++entityVersion;
       }
     return;
     }
   if(auto m = std::get_if<DespawnEntity>(&*msg)) {
-    if(st==State::Online && entityMap.erase(m->entityId)>0)
+    if(st==State::Online && m->world==curWorld && worlds[curWorld].entities.erase(m->entityId)>0)
       ++entityVersion;
     return;
     }
   if(auto m = std::get_if<NpcStates>(&*msg)) {
-    if(st!=State::Online)
+    if(st!=State::Online || m->world!=curWorld)
       return;
     for(auto& n:m->npcs)
       npcStates.push_back(n);
@@ -863,6 +960,13 @@ void NetSession::sendOthers(NetTransport::PeerId except, const Message& msg, Net
   auto pkg = encode(msg);
   for(auto& [peer,id]:peers)
     if(peer!=except && id!=NoPlayer)
+      net.send(peer, ch, pkg.data(), pkg.size());
+  }
+
+void NetSession::sendWorld(WorldId w, NetTransport::PeerId except, const Message& msg, NetTransport::Channel ch) {
+  auto pkg = encode(msg);
+  for(auto& [peer,id]:peers)
+    if(peer!=except && id!=NoPlayer && playerWorld(id)==w)
       net.send(peer, ch, pkg.data(), pkg.size());
   }
 

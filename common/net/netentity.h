@@ -27,6 +27,9 @@ struct std::hash<NetEntityId> {
 // Two-way map NetEntityId <-> Npc* / Item* of one world.
 // Npcs and items share one id space. The registry never dereferences the pointers,
 // the world must remove an object before it is destroyed or leaves the world.
+// The ids a host hands out (add) come from one counter for all registries of the process, so an id is unique in the
+// whole session: across all of its worlds and every time a world is loaded again (MP-38). What is still under way
+// for an object of an earlier world never hits an object of the current one.
 class NetEntityRegistry final {
   public:
     enum class Kind : uint8_t {
@@ -75,6 +78,5 @@ class NetEntityRegistry final {
 
     std::unordered_map<NetEntityId,Entry>       byId;
     std::unordered_map<const void*,NetEntityId> byPtr;
-    uint32_t                                    nextId        = 1;
     bool                                        autoAssignIds = false;
   };

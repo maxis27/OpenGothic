@@ -49,9 +49,34 @@ void testEncoding() {
   auto hello = roundTrip(Hello{Version, "Diego"}, s);
   check(hello!=nullptr && hello->version==Version && hello->name=="Diego", "Hello round trip");
 
-  auto welcome = roundTrip(Welcome{7, "NEWWORLD.ZEN", 0x1122334455667788ull}, s);
+  auto welcome = roundTrip(Welcome{7, "NEWWORLD.ZEN", 0x1122334455667788ull, 3}, s);
   check(welcome!=nullptr && welcome->playerId==7 && welcome->worldName=="NEWWORLD.ZEN" &&
-        welcome->serverTick==0x1122334455667788ull, "Welcome round trip");
+        welcome->serverTick==0x1122334455667788ull && welcome->worldId==3, "Welcome round trip");
+  auto noWorldWelcome = encode(Welcome{7, "NEWWORLD.ZEN", 1, NoWorld});
+  check(!decode(noWorldWelcome.data(), noWorldWelcome.size()), "Welcome without world is refused");
+
+  // worlds (MP-38)
+  auto info = roundTrip(WorldInfo{5, "ADDONWORLD.ZEN"}, s);
+  check(info!=nullptr && info->world==5 && info->name=="ADDONWORLD.ZEN", "WorldInfo round trip");
+  auto noWorldInfo = encode(WorldInfo{NoWorld, "ADDONWORLD.ZEN"});
+  check(!decode(noWorldInfo.data(), noWorldInfo.size()), "WorldInfo without world is refused");
+  auto noNameInfo = encode(WorldInfo{5, ""});
+  check(!decode(noNameInfo.data(), noNameInfo.size()), "WorldInfo without name is refused");
+  auto noWorldSpawn = encode(PlayerSpawn{4, 17, NoWorld});
+  check(!decode(noWorldSpawn.data(), noWorldSpawn.size()), "PlayerSpawn without world is refused");
+  auto noWorldEnt = encode(SpawnEntity{21, NoWorld, EntityKind::Npc, 0x1234});
+  check(!decode(noWorldEnt.data(), noWorldEnt.size()), "SpawnEntity without world is refused");
+  auto noWorldDespawn = encode(DespawnEntity{21, NoWorld});
+  check(!decode(noWorldDespawn.data(), noWorldDespawn.size()), "DespawnEntity without world is refused");
+  auto noWorldMob = encode(MobState{NoWorld, 120});
+  check(!decode(noWorldMob.data(), noWorldMob.size()), "MobState without world is refused");
+  auto noWorldUse = encode(PlayerMob{2, 17, NoWorld, 120});
+  check(!decode(noWorldUse.data(), noWorldUse.size()), "PlayerMob without world is refused");
+  auto noWorldTaken = encode(MobTaken{NoWorld, 7, 0x200, 10, 4});
+  check(!decode(noWorldTaken.data(), noWorldTaken.size()), "MobTaken without world is refused");
+  NpcStates noWorldNpcs;
+  auto noWorldNpcsPkg = encode(noWorldNpcs);
+  check(!decode(noWorldNpcsPkg.data(), noWorldNpcsPkg.size()), "NpcStates without world is refused");
 
   auto reject = roundTrip(Reject{RejectReason::ServerFull, Version, "8/8"}, s);
   check(reject!=nullptr && reject->reason==RejectReason::ServerFull && reject->text=="8/8", "Reject round trip");
@@ -65,15 +90,15 @@ void testEncoding() {
   auto left = roundTrip(PlayerLeft{4}, s);
   check(left!=nullptr && left->playerId==4, "PlayerLeft round trip");
 
-  auto spawn = roundTrip(PlayerSpawn{4, 17, 1.5f, -200.25f, 3e4f, 270.f, PlayerSpawn::Respawn}, s);
-  check(spawn!=nullptr && spawn->playerId==4 && spawn->entityId==17 && spawn->x==1.5f &&
+  auto spawn = roundTrip(PlayerSpawn{4, 17, 2, 1.5f, -200.25f, 3e4f, 270.f, PlayerSpawn::Respawn}, s);
+  check(spawn!=nullptr && spawn->playerId==4 && spawn->entityId==17 && spawn->world==2 && spawn->x==1.5f &&
         spawn->y==-200.25f && spawn->z==3e4f && spawn->rotation==270.f && spawn->flags==PlayerSpawn::Respawn,
         "PlayerSpawn round trip");
-  auto badSpawn = encode(PlayerSpawn{4, 17, 0, 0, 0, 0, 0x02});
+  auto badSpawn = encode(PlayerSpawn{4, 17, 2, 0, 0, 0, 0, 0x02});
   check(!decode(badSpawn.data(), badSpawn.size()), "PlayerSpawn with unknown flags is refused");
-  auto nanSpawn = encode(PlayerSpawn{4, 17, std::numeric_limits<float>::quiet_NaN(), 0, 0, 0});
+  auto nanSpawn = encode(PlayerSpawn{4, 17, 2, std::numeric_limits<float>::quiet_NaN(), 0, 0, 0});
   check(!decode(nanSpawn.data(), nanSpawn.size()), "PlayerSpawn with NaN position is refused");
-  auto noIdSpawn = encode(PlayerSpawn{4, 0, 0, 0, 0, 0});
+  auto noIdSpawn = encode(PlayerSpawn{4, 0, 2, 0, 0, 0, 0});
   check(!decode(noIdSpawn.data(), noIdSpawn.size()), "PlayerSpawn without entity id is refused");
 
   auto state = roundTrip(PlayerState{4, 17, 0xFFFFFFF0u, 123456, -1.f, 2.5f, 3e5f, 90.f, 0x18003, 2, 1, 3, 0x1234}, s);
@@ -163,12 +188,13 @@ void testEncoding() {
   check(!decode(cutHit.data(), cutHit.size()-1), "truncated Hit is refused");
 
   using Ent = SpawnEntity;
-  auto ent = roundTrip(Ent{21, EntityKind::Npc, 0x1234, 1.5f, -2.f, 3.25f, 270.f, 120, 0}, s);
-  check(ent!=nullptr && ent->entityId==21 && ent->kind==EntityKind::Npc && ent->instance==0x1234 && ent->x==1.5f &&
+  auto ent = roundTrip(Ent{21, 1, EntityKind::Npc, 0x1234, 1.5f, -2.f, 3.25f, 270.f, 120, 0}, s);
+  check(ent!=nullptr && ent->entityId==21 && ent->world==1 && ent->kind==EntityKind::Npc && ent->instance==0x1234 && ent->x==1.5f &&
         ent->y==-2.f && ent->z==3.25f && ent->rotation==270.f && ent->hp==120 && ent->flags==0, "SpawnEntity round trip");
-  auto deadEnt = roundTrip(Ent{21, EntityKind::Npc, 0x1234, 0, 0, 0, 0, 0, Ent::Dead}, s);
+  auto deadEnt = roundTrip(Ent{21, 1, EntityKind::Npc, 0x1234, 0, 0, 0, 0, 0, Ent::Dead}, s);
   check(deadEnt!=nullptr && deadEnt->flags==Ent::Dead && deadEnt->hp==0, "SpawnEntity of a dead npc round trip");
   NpcStates ns;
+  ns.world = 1;
   ns.seq  = 9;
   ns.time = 1234;
   NpcState n1;
@@ -178,7 +204,7 @@ void testEncoding() {
   n2.entityId = 22;
   ns.npcs = {n1, n2};
   auto states = roundTrip(ns, s);
-  check(states!=nullptr && states->seq==9 && states->time==1234 && states->npcs.size()==2, "NpcStates round trip");
+  check(states!=nullptr && states->world==1 && states->seq==9 && states->time==1234 && states->npcs.size()==2, "NpcStates round trip");
   if(states!=nullptr && states->npcs.size()==2) {
     auto& a = states->npcs[0];
     check(a.entityId==21 && a.seq==9 && a.time==1234 && a.x==1 && a.y==-2 && a.z==3 && a.rotation==90 &&
@@ -197,31 +223,31 @@ void testEncoding() {
   nanNpc.npcs[0].x = std::nanf("");
   auto nanNpcPkg = encode(nanNpc);
   check(!decode(nanNpcPkg.data(), nanNpcPkg.size()), "NpcState with a NaN position is refused");
-  auto noIdEnt = encode(Ent{0, EntityKind::Npc, 0x1234});
+  auto noIdEnt = encode(Ent{0, 1, EntityKind::Npc, 0x1234});
   check(!decode(noIdEnt.data(), noIdEnt.size()), "SpawnEntity without entity id is refused");
-  auto noInstEnt = encode(Ent{21, EntityKind::Npc, 0});
+  auto noInstEnt = encode(Ent{21, 1, EntityKind::Npc, 0});
   check(!decode(noInstEnt.data(), noInstEnt.size()), "SpawnEntity without instance is refused");
-  auto badKindEnt = encode(Ent{21, EntityKind(3), 0x1234});
+  auto badKindEnt = encode(Ent{21, 1, EntityKind(3), 0x1234});
   check(!decode(badKindEnt.data(), badKindEnt.size()), "SpawnEntity of an unknown kind is refused");
-  auto nanEnt = encode(Ent{21, EntityKind::Npc, 0x1234, std::nanf(""), 0, 0, 0});
+  auto nanEnt = encode(Ent{21, 1, EntityKind::Npc, 0x1234, std::nanf(""), 0, 0, 0});
   check(!decode(nanEnt.data(), nanEnt.size()), "SpawnEntity with NaN position is refused");
-  auto negEnt = encode(Ent{21, EntityKind::Npc, 0x1234, 0, 0, 0, 0, -1});
+  auto negEnt = encode(Ent{21, 1, EntityKind::Npc, 0x1234, 0, 0, 0, 0, -1});
   check(!decode(negEnt.data(), negEnt.size()), "SpawnEntity with negative hit points is refused");
-  auto bothEnt = encode(Ent{21, EntityKind::Npc, 0x1234, 0, 0, 0, 0, 0, Ent::Dead|Ent::Unconscious});
+  auto bothEnt = encode(Ent{21, 1, EntityKind::Npc, 0x1234, 0, 0, 0, 0, 0, Ent::Dead|Ent::Unconscious});
   check(!decode(bothEnt.data(), bothEnt.size()), "SpawnEntity both dead and unconscious is refused");
-  auto flagEnt = encode(Ent{21, EntityKind::Npc, 0x1234, 0, 0, 0, 0, 0, 1<<3});
+  auto flagEnt = encode(Ent{21, 1, EntityKind::Npc, 0x1234, 0, 0, 0, 0, 0, 1<<3});
   check(!decode(flagEnt.data(), flagEnt.size()), "SpawnEntity with unknown flags is refused");
-  auto dynNpc = encode(Ent{21, EntityKind::Npc, 0x1234, 0, 0, 0, 0, 0, Ent::Dynamic});
+  auto dynNpc = encode(Ent{21, 1, EntityKind::Npc, 0x1234, 0, 0, 0, 0, 0, Ent::Dynamic});
   check(!decode(dynNpc.data(), dynNpc.size()), "SpawnEntity of an npc with an item's flag is refused");
 
   // items on the ground (MP-22)
-  Ent item{22, EntityKind::Item, 0x777, 10.f, 20.f, -30.f, 0, 0, Ent::Dynamic};
+  Ent item{22, 1, EntityKind::Item, 0x777, 10.f, 20.f, -30.f, 0, 0, Ent::Dynamic};
   item.count = 50;
   item.axes  = {0,0,1, 0,1,0, -1,0,0};
   auto itm = roundTrip(item, s);
   check(itm!=nullptr && itm->kind==EntityKind::Item && itm->instance==0x777 && itm->x==10.f && itm->y==20.f &&
         itm->z==-30.f && itm->count==50 && itm->axes==item.axes && itm->flags==Ent::Dynamic, "SpawnEntity of an item round trip");
-  check(encode(item).size()==encode(Ent{22, EntityKind::Npc, 0x777}).size()+4+9*4, "only items carry count and axes");
+  check(encode(item).size()==encode(Ent{22, 1, EntityKind::Npc, 0x777}).size()+4+9*4, "only items carry count and axes");
   auto noCount = item;
   noCount.count = 0;
   auto noCountPkg = encode(noCount);
@@ -346,10 +372,10 @@ void testEncoding() {
   check(!decode(cutInv.data(), cutInv.size()-1), "truncated PlayerInventory is refused");
 
   // mobs (MP-24)
-  MobState door{120, 1, MobState::Cracked, MobTrigger::Trigger, 3, {}};
+  MobState door{1, 120, 1, MobState::Cracked, MobTrigger::Trigger, 3, {}};
   auto dm = roundTrip(door, s);
   check(dm!=nullptr && *dm==door, "MobState round trip");
-  MobState chest{7, NoMobState, 0, MobTrigger::None, 0, {{0x100, 1}, {0x200, 25}}};
+  MobState chest{1, 7, NoMobState, 0, MobTrigger::None, 0, {{0x100, 1}, {0x200, 25}}};
   auto cm = roundTrip(chest, s);
   check(cm!=nullptr && *cm==chest, "MobState of a container round trip");
   auto refusedMob = [&](MobState m, const char* what) {
@@ -366,11 +392,11 @@ void testEncoding() {
   auto cutMob = encode(chest);
   check(!decode(cutMob.data(), cutMob.size()-1), "truncated MobState is refused");
 
-  PlayerMob mobUse{2, 17, 120, MobMove::State, 1, MobState::Cracked, MobTrigger::Untrigger};
+  PlayerMob mobUse{2, 17, 1, 120, MobMove::State, 1, MobState::Cracked, MobTrigger::Untrigger};
   auto pu = roundTrip(mobUse, s);
-  check(pu!=nullptr && pu->playerId==2 && pu->entityId==17 && pu->mob==120 && pu->move==MobMove::State &&
+  check(pu!=nullptr && pu->playerId==2 && pu->entityId==17 && pu->world==1 && pu->mob==120 && pu->move==MobMove::State &&
         pu->state==1 && pu->flags==MobState::Cracked && pu->trigger==MobTrigger::Untrigger, "PlayerMob State round trip");
-  PlayerMob takeMob{2, 17, 7, MobMove::Take, NoMobState, 0, MobTrigger::None, 0x200, 10};
+  PlayerMob takeMob{2, 17, 1, 7, MobMove::Take, NoMobState, 0, MobTrigger::None, 0x200, 10};
   auto pt = roundTrip(takeMob, s);
   check(pt!=nullptr && pt->move==MobMove::Take && pt->instance==0x200 && pt->count==10, "PlayerMob Take round trip");
   auto refusedUse = [&](PlayerMob m, const char* what) {
@@ -386,11 +412,11 @@ void testEncoding() {
   badUse = takeMob; badUse.move = MobMove::Put; badUse.trigger = MobTrigger::Trigger;
   refusedUse(badUse, "PlayerMob Put with a trigger is refused");
 
-  auto mt = roundTrip(MobTaken{7, 0x200, 10, 4}, s);
-  check(mt!=nullptr && mt->mob==7 && mt->instance==0x200 && mt->count==10 && mt->granted==4, "MobTaken round trip");
-  auto overGranted = encode(MobTaken{7, 0x200, 10, 11});
+  auto mt = roundTrip(MobTaken{1, 7, 0x200, 10, 4}, s);
+  check(mt!=nullptr && mt->world==1 && mt->mob==7 && mt->instance==0x200 && mt->count==10 && mt->granted==4, "MobTaken round trip");
+  auto overGranted = encode(MobTaken{1, 7, 0x200, 10, 11});
   check(!decode(overGranted.data(), overGranted.size()), "MobTaken granting more than asked is refused");
-  auto noInstTaken = encode(MobTaken{7, 0, 10, 0});
+  auto noInstTaken = encode(MobTaken{1, 7, 0, 10, 0});
   check(!decode(noInstTaken.data(), noInstTaken.size()), "MobTaken without item is refused");
 
   using Notice = ScriptNotice;
@@ -413,11 +439,11 @@ void testEncoding() {
   check(no!=nullptr && !no->granted, "refused ItemTaken round trip");
   auto noItem = encode(ItemTaken{0, true});
   check(!decode(noItem.data(), noItem.size()), "ItemTaken without item is refused");
-  auto cutEnt = encode(Ent{21, EntityKind::Npc, 0x1234});
+  auto cutEnt = encode(Ent{21, 1, EntityKind::Npc, 0x1234});
   check(!decode(cutEnt.data(), cutEnt.size()-1), "truncated SpawnEntity is refused");
-  auto despawn = roundTrip(DespawnEntity{21}, s);
-  check(despawn!=nullptr && despawn->entityId==21, "DespawnEntity round trip");
-  auto noIdDespawn = encode(DespawnEntity{0});
+  auto despawn = roundTrip(DespawnEntity{21, 1}, s);
+  check(despawn!=nullptr && despawn->entityId==21 && despawn->world==1, "DespawnEntity round trip");
+  auto noIdDespawn = encode(DespawnEntity{0, 1});
   check(!decode(noIdDespawn.data(), noIdDespawn.size()), "DespawnEntity without entity id is refused");
 
   // too long strings are cut on encode
@@ -432,7 +458,7 @@ void testEncoding() {
   check(hello!=nullptr && hello->version==Version+1, "Hello with foreign version decodes");
 
   // truncated packets are refused
-  auto pkg = encode(Welcome{1, "WORLD", 42});
+  auto pkg = encode(Welcome{1, "WORLD", 42, 1});
   for(size_t i=0; i<pkg.size(); ++i)
     check(!decode(pkg.data(), i), "truncated Welcome is refused");
 
@@ -483,7 +509,7 @@ class Server {
             }
           const uint32_t id = nextPlayer++;
           players[e.peer] = id;
-          send(e.peer, Welcome{id, "NEWWORLD.ZEN", 1000});
+          send(e.peer, Welcome{id, "NEWWORLD.ZEN", 1000, 1});
           return;
           }
         if(auto chat = std::get_if<Chat>(&*msg)) {

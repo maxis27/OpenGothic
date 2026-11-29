@@ -52,8 +52,8 @@ bool bindId(NetEntityRegistry& ids, Npc& npc, NetEntityId id) {
   }
 
 // host: true when the character of player pid has been dead for RespawnDelayMs
-bool isRespawnDue(uint32_t pid, const Npc& npc) {
-  static std::map<uint32_t,uint64_t> deadSince;
+bool isRespawnDue(NetWorldSync::State& st, uint32_t pid, const Npc& npc) {
+  auto&          deadSince = st.deadSince;
   const uint64_t now = Application::tickCount();
   if(!npc.isDead()) {
     deadSince.erase(pid);
@@ -72,7 +72,11 @@ bool isRespawnDue(uint32_t pid, const Npc& npc) {
 
 void tickHost(NetSession& session, World& world) {
   auto& ids = world.netEntities();
+  auto& st  = world.netSync();
+  std::erase_if(st.deadSince, [&session](auto& d){ return session.playerList().count(d.first)==0; });
   for(auto& [pid,name]:session.playerList()) {
+    if(pid!=session.playerId() && session.playerWorld(pid)!=st.world)
+      continue; // in another world of the host
     Npc* npc = pid==session.playerId() ? world.player() : world.remotePlayer(pid);
     if(npc==nullptr) {
       auto& start = world.startPoint();
@@ -87,7 +91,7 @@ void tickHost(NetSession& session, World& world) {
     if(!id)
       id = ids.add(*npc);
     uint8_t flags = 0;
-    if(isRespawnDue(pid, *npc)) {
+    if(isRespawnDue(st, pid, *npc)) {
       // back at the start point as a new entity: what is still under way for the dead one
       // (its states, attacks) no longer applies to it
       auto& start = world.startPoint();
@@ -100,16 +104,17 @@ void tickHost(NetSession& session, World& world) {
       Log::i("multiplayer: ", name, " is back to life");
       }
     const auto pos = npc->position();
-    session.setAvatar({pid, id.value, pos.x, pos.y, pos.z, npc->rotation(), flags});
+    session.setAvatar({pid, id.value, st.world, pos.x, pos.y, pos.z, npc->rotation(), flags});
     }
   }
 
 void tickClient(NetSession& session, World& world) {
   auto& ids = world.netEntities();
+  auto& st  = world.netSync();
   for(auto& [pid,name]:session.playerList()) {
     auto* a = session.avatar(pid);
-    if(a==nullptr)
-      continue; // not spawned by the host yet
+    if(a==nullptr || a->world!=st.world)
+      continue; // not spawned by the host yet, or in another world
     const NetEntityId id{a->entityId};
 
     if(pid==session.playerId()) {
@@ -199,14 +204,14 @@ void sendEntities(NetSession& session, World& world) {
       e.flags = NetSession::Entity::Dynamic;
     list.push_back(e);
     }
-  session.setEntities(std::move(list));
+  session.setEntities(world.netSync().world, std::move(list));
   }
 
 // client: has the items on the ground the host has spawned, and no others (World::addItem refuses on a client);
 // the ones the local hero is taking are held aside until the host answers (MP-22)
 void receiveGroundItems(NetSession& session, World& world) {
   auto& ids  = world.netEntities();
-  auto& list = session.entities();
+  auto& list = session.entities(world.netSync().world);
 
   std::vector<Item*> gone;
   for(uint32_t i=0; i<world.itemCount(); ++i) {
@@ -309,6 +314,7 @@ void sendMobs(NetSession& session, World& world) {
       continue;
       }
     NetSession::MobState m;
+    m.world = world.netSync().world;
     m.mob   = i;
     m.state = state;
     m.flags = flags;
@@ -338,7 +344,10 @@ void receivePlayerMobs(NetSession& session, World& world) {
   using M = NetProtocol::MobMove;
   auto& ids   = world.netEntities();
   auto& cache = world.netMobs();
+  const NetProtocol::WorldId wid = world.netSync().world;
   for(auto& e:session.takePlayerMobs()) {
+    if(e.world!=wid)
+      continue; // about another world than this one
     Npc*         npc = world.remotePlayer(e.playerId);
     Interactive* mob = world.mobsiById(e.mob);
     bool         ok  = npc!=nullptr && ids.id(*npc)==NetEntityId{e.entityId} && mob!=nullptr;
@@ -369,7 +378,7 @@ void receivePlayerMobs(NetSession& session, World& world) {
           mob->inventory().setItemCount(e.instance, have-granted, world);
           }
         // the player puts them into its own inventory, which its copies get with its next PlayerInventory (MP-23)
-        session.answerMobTake(e.playerId, {e.mob, e.instance, e.count, granted});
+        session.answerMobTake(e.playerId, {wid, e.mob, e.instance, e.count, granted});
         break;
         }
       case M::Put:
@@ -423,7 +432,7 @@ void receiveMobs(NetSession& session, World& world) {
   auto& waiting = world.netMobsDeferred();
   if(initMobs(world)) {
     // a new world: everything the host has changed since its world was loaded
-    for(auto& [id,m]:session.mobs())
+    for(auto& [id,m]:session.mobs(world.netSync().world))
       if(!applyMob(world, m))
         waiting[id] = m;
     }
@@ -446,15 +455,13 @@ void receiveMobs(NetSession& session, World& world) {
 // last whenever it changes (also as it goes back by itself when the hero has let go), and the items it takes out of
 // containers and puts into them
 void sendMobUse(NetSession& session, World& world) {
-  static const World*  inWorld = nullptr;
-  static const Npc*    hero    = nullptr;
-  static Interactive*  last    = nullptr;
+  auto& st   = world.netSync();
+  auto& last = st.lastMob;
 
   auto& pl = *world.player();
-  if(inWorld!=&world || hero!=&pl) {
-    inWorld = &world;
-    hero    = &pl;
-    last    = nullptr;
+  if(st.mobHero!=&pl) {
+    st.mobHero = &pl;
+    last       = nullptr;
     }
   if(pl.interactive()!=nullptr)
     last = pl.interactive();
@@ -472,6 +479,7 @@ void sendMobUse(NetSession& session, World& world) {
       if(now.state!=c.state || now.flags!=c.flags || now.triggers!=c.triggers) {
         NetSession::PlayerMob e;
         e.entityId = id.value;
+        e.world    = st.world;
         e.mob      = mid;
         e.move     = NetProtocol::MobMove::State;
         e.state    = now.state;
@@ -491,6 +499,7 @@ void sendMobUse(NetSession& session, World& world) {
       continue;
     NetSession::PlayerMob msg = e;
     msg.entityId = id.value;
+    msg.world    = st.world;
     session.sendMob(msg);
     }
   }
@@ -514,7 +523,7 @@ void receiveNpcs(NetSession& session, World& world) {
   if(world.netNpcsVersion()==session.entitiesVersion())
     return;
   auto& ids  = world.netEntities();
-  auto& list = session.entities();
+  auto& list = session.entities(world.netSync().world);
 
   // gone from the host's world, or their id names another npc now
   std::vector<Npc*> gone;
@@ -560,7 +569,8 @@ void receiveNpcs(NetSession& session, World& world) {
 
 // host: what its npcs near the other players are doing, for the clients to play it back (MP-20)
 void sendNpcStates(NetSession& session, World& world) {
-  if(!session.npcStatesDue())
+  const NetProtocol::WorldId wid = world.netSync().world;
+  if(!session.npcStatesDue(wid))
     return;
   // the clients' characters here: the session picks the npcs near each of them
   std::vector<Vec3> viewers;
@@ -597,7 +607,7 @@ void sendNpcStates(NetSession& session, World& world) {
     npc.netAnims(s.anims, NetProtocol::MaxNpcAnims, NetProtocol::MaxAnimNameLength);
     list.push_back(std::move(s));
     }
-  session.setNpcStates(list);
+  session.setNpcStates(wid, list);
   }
 
 // client: the states of the host's npcs, queued on them for the playback
@@ -766,13 +776,14 @@ std::optional<NetProtocol::AttackMove> attackMove(const Npc& npc) {
 
 // the attacks the local hero has started since the last frame; one per frame at most (the last one)
 void sendAttacks(NetSession& session, World& world) {
-  static const Npc* hero = nullptr;
-  static uint32_t   sent = 0;
+  auto& st   = world.netSync();
+  auto& hero = st.attackHero;
+  auto& sent = st.attacksSent;
 
   auto&          pl    = *world.player();
   const uint32_t count = pl.attackCount();
   if(hero!=&pl || count<sent) {
-    hero = &pl; // another hero, e.g. in a newly loaded world: its earlier attacks are not news
+    hero = &pl; // another hero: its earlier attacks are not news
     sent = count;
     return;
     }
@@ -1010,7 +1021,7 @@ void syncHits(NetSession& session, World& world) {
   auto local = world.takeNetHits();
   if(session.isHost()) {
     for(auto& h:local)
-      session.sendHit(h);
+      session.sendHit(world.netSync().world, h);
     return;
     }
   auto& ids = world.netEntities();
@@ -1348,18 +1359,6 @@ void clampStats(Stats& s) {
   a[ATR_MANA]         = std::clamp(a[ATR_MANA], 0, a[ATR_MANAMAX]);
   }
 
-// client: the stats of the local hero as the host has them, and the changes its own world has made to them that the
-// host hasn't applied yet (MP-29)
-struct OwnStats {
-  const NetSession* session  = nullptr;
-  const World*      world    = nullptr;
-  uint32_t          entityId = 0;
-  std::deque<NetProtocol::PlayerStatChange> pending;
-  Stats             expected;   // what the hero had at the end of the last frame
-  };
-OwnStats ownStats;
-uint32_t ownStatSeq = 0;        // grows for good: the host acknowledges by it
-
 // client: reports what the hero's own world has changed in its stats since the last frame: an item's effect, a fall,
 // the mana of a spell; not what putting items on and off did (the host's copy does that itself), nor what came from
 // the host (takeOwnStats)
@@ -1367,32 +1366,28 @@ void sendStatChanges(NetSession& session, World& world) {
   Npc&              hero = *world.player();
   const NetEntityId id   = world.netEntities().id(hero);
   const Stats       shift = world.takeNetStatShift();
-  auto&             own  = ownStats;
+  auto&             st   = world.netSync();
   if(!id)
     return;
   Stats cur;
   hero.netStats(cur);
-  if(own.session!=&session || own.world!=&world || own.entityId!=id.value) {
-    // another session, world or character (respawned): nothing the host still has to apply
-    own.session  = &session;
-    own.world    = &world;
-    own.entityId = id.value;
-    own.pending.clear();
-    own.expected = cur;
+  if(st.ownEntity!=id.value) {
+    // another character (respawned, or a new world): nothing the host still has to apply
+    st.ownEntity   = id.value;
+    st.ownPending.clear();
+    st.ownExpected = cur;
     return;
     }
-  const Stats delta = cur - own.expected - shift;
-  own.expected = cur;
+  const Stats delta = cur - st.ownExpected - shift;
+  st.ownExpected = cur;
   if(delta==Stats())
     return;
   NetProtocol::PlayerStatChange c;
   c.entityId = id.value;
-  c.seq      = ++ownStatSeq;
-  if(c.seq==0)
-    c.seq = ++ownStatSeq;
+  c.seq      = session.nextStatChangeSeq(); // grows for the whole session: the host acknowledges by it
   c.delta    = delta;
   if(session.sendStatChange(c))
-    own.pending.push_back(c);
+    st.ownPending.push_back(c);
   }
 
 // client: takes the stats of the hero over from the host, with the changes the host hasn't applied yet on top; the
@@ -1400,13 +1395,13 @@ void sendStatChanges(NetSession& session, World& world) {
 void receiveStats(NetSession& session, World& world) {
   auto& ids  = world.netEntities();
   Npc&  hero = *world.player();
-  auto& own  = ownStats;
-  if(own.session==&session && own.world==&world && ids.id(hero)==NetEntityId{own.entityId}) {
-    if(auto s = session.takeOwnStats(); s && s->entityId==own.entityId) {
-      while(!own.pending.empty() && int32_t(s->ack-own.pending.front().seq)>=0)
-        own.pending.pop_front();
+  auto& st   = world.netSync();
+  if(st.ownEntity!=0 && ids.id(hero)==NetEntityId{st.ownEntity}) {
+    if(auto s = session.takeOwnStats(); s && s->entityId==st.ownEntity) {
+      while(!st.ownPending.empty() && int32_t(s->ack-st.ownPending.front().seq)>=0)
+        st.ownPending.pop_front();
       Stats want = s->stats;
-      for(auto& c:own.pending)
+      for(auto& c:st.ownPending)
         want = want + c.delta;
       clampStats(want);
       // a hero down keeps its hit points: it got up or died by the host's word (Hit, PlayerSpawn), not by these
@@ -1415,17 +1410,14 @@ void receiveStats(NetSession& session, World& world) {
       hero.setNetStats(want);
       }
     // whatever the host did to the hero this frame (hits, respawn, these stats) is not the hero's world's own change
-    hero.netStats(own.expected);
+    hero.netStats(st.ownExpected);
     world.takeNetStatShift();
     }
 
   // the copies take new stats over as they come; in between they keep their hit points and mana (a Hit has come
   // before the stats that follow from it) but not what putting items on and off has done to them (on_equip)
-  static const NetSession* seenSession = nullptr;
-  static uint64_t          seenVersion = 0;
-  const bool fresh = seenSession!=&session || seenVersion!=session.statsVersion();
-  seenSession = &session;
-  seenVersion = session.statsVersion();
+  const bool fresh = st.statsSeen!=session.statsVersion();
+  st.statsSeen = session.statsVersion();
   for(auto& r:world.remotePlayers()) {
     auto* s = session.playerStats(r.playerId);
     if(s==nullptr || ids.id(*r.npc)!=NetEntityId{s->entityId})
@@ -1441,21 +1433,17 @@ void receiveStats(NetSession& session, World& world) {
     }
   }
 
-// host: applies the changes the clients' worlds have made to the stats of their characters, and acknowledges them
-std::map<uint32_t,uint32_t>& statAcks(const NetSession& session) {
-  static const NetSession*         owner = nullptr;
-  static std::map<uint32_t,uint32_t> acks;
-  if(owner!=&session) {
-    owner = &session;
-    acks.clear();
-    }
+// host: the latest change of the stats of each player's character applied, for PlayerStats::ack
+std::map<uint32_t,uint32_t>& statAcks(const NetSession& session, World& world) {
+  auto& acks = world.netSync().statAcks;
   std::erase_if(acks, [&session](auto& a){ return session.playerList().count(a.first)==0; });
   return acks;
   }
 
+// host: applies the changes the clients' worlds have made to the stats of their characters, and acknowledges them
 void receiveStatChanges(NetSession& session, World& world) {
   auto& ids  = world.netEntities();
-  auto& acks = statAcks(session);
+  auto& acks = statAcks(session, world);
   for(auto& c:session.takeStatChanges()) {
     if(session.playerList().count(c.playerId)==0)
       continue;
@@ -1476,7 +1464,7 @@ void receiveStatChanges(NetSession& session, World& world) {
 // host: the stats of every player's character in its world, its own hero's too
 void sendStats(NetSession& session, World& world) {
   auto& ids  = world.netEntities();
-  auto& acks = statAcks(session);
+  auto& acks = statAcks(session, world);
   for(auto& [pid,name]:session.playerList()) {
     Npc* npc = pid==session.playerId() ? world.player() : world.remotePlayer(pid);
     if(npc==nullptr)
@@ -1501,9 +1489,18 @@ void sendStats(NetSession& session, World& world) {
 void NetWorldSync::tick(NetSession* session, World& world) {
   const bool online = session!=nullptr && session->state()==NetSession::State::Online;
 
+  auto& st = world.netSync();
+  if(st.session!=session) {
+    st = State(); // another session: nothing kept from the last one applies
+    st.session = session;
+    }
+  if(online && st.world==NetProtocol::NoWorld)
+    st.world = session->attachWorld(world.name());
+
   std::vector<uint32_t> gone;
   for(auto& r:world.remotePlayers())
-    if(!online || session->playerList().count(r.playerId)==0 || r.playerId==session->playerId())
+    if(!online || session->playerList().count(r.playerId)==0 || r.playerId==session->playerId() ||
+       session->playerWorld(r.playerId)!=st.world)
       gone.push_back(r.playerId);
   for(auto id:gone)
     world.removeRemotePlayer(id);

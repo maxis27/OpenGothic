@@ -47,17 +47,34 @@ class NetSession final {
     auto     playerList() const -> const std::map<PlayerId,std::string>& { return players; }
     // Name of a player in the session, empty when unknown.
     auto     playerName(PlayerId id) const -> std::string_view;
-    // World the session plays in: the host's own; on a client the one named in Welcome, empty before it.
-    auto     worldName() const -> std::string_view { return world; }
+    // Worlds of the session (MP-38). Every world the host loads gets a WorldId of its own (another one when loaded
+    // again); a client follows only the world its player is in. Today the host has one world at a time and every
+    // player is in it; later players may be in different worlds at once (parallel worlds, MP-39..MP-41).
+    using WorldId = NetProtocol::WorldId;
+    // The world this player is in: on the host its current world, on a client the one of Welcome; NoWorld before it.
+    WorldId  worldId() const { return curWorld; }
+    // Name of the world this player is in, empty before Welcome.
+    auto     worldName() const -> std::string_view { return worldName(curWorld); }
+    // Name of world id as this player knows it (WorldInfo), empty when unknown.
+    auto     worldName(WorldId id) const -> std::string_view;
+    // A world of the game is synced with the session from now on (NetWorldSync, once for every World loaded); returns
+    // its id. Host: the first world attached takes the id the session was created with (and the name it was loaded
+    // under); every later one gets a new id and becomes the host's world, and the clients learn its name. One world
+    // at a time for now: what the host kept of the previous one (entities, mobs, the players' characters) is dropped,
+    // so every player is in the new one. Client: the id of the world its player is in (worldId()).
+    WorldId  attachWorld(std::string_view name);
+    // The world the character of player id is in: as the host last set it (setAvatar); else, for a player not spawned
+    // yet, the host's world.
+    WorldId  playerWorld(PlayerId id) const;
     // Client: the host's world once, right after Welcome, so the game can load it; nothing otherwise.
     auto     takeJoinedWorld() -> std::optional<std::string>;
 
     // Character of a player in the host's world, nullptr while the host hasn't spawned it.
     using Avatar = NetProtocol::PlayerSpawn;
     auto     avatar(PlayerId id) const -> const Avatar*;
-    // Host: the character of a player in the session is in the world. The clients are told
-    // when it is new or has another entity id than before; newcomers get all of them right
-    // after Welcome. Ignored on a client and for players not in the session.
+    // Host: the character of a player in the session is in the world a.world (NoWorld: the host's world). The clients
+    // are told when it is new or has another entity id or world than before; newcomers get all of them right after
+    // Welcome. Ignored on a client and for players not in the session.
     // A respawned character (MP-16) is set with Avatar::Respawn and a new entity id.
     void     setAvatar(const Avatar& a);
     // Client: the characters the host has respawned since the last call (Avatar::Respawn), oldest first;
@@ -87,8 +104,8 @@ class NetSession final {
     bool     sendAttack(const PlayerAttack& a);
     // Attacks of the other players' characters received since the last call, oldest first.
     auto     takeAttacks() -> std::vector<PlayerAttack>;
-    // Host: a hit in its world, sent to every client. Ignored on a client.
-    void     sendHit(const Hit& h);
+    // Host: a hit in its world w, sent to every client whose player is in it. Ignored on a client.
+    void     sendHit(WorldId w, const Hit& h);
     // Client: hits received from the host since the last call, oldest first.
     auto     takeHits() -> std::vector<Hit>;
 
@@ -142,6 +159,9 @@ class NetSession final {
     // Client: sends a change of the stats of this player's character to the host (playerId is filled in here); false
     // when offline, and on the host.
     bool     sendStatChange(const PlayerStatChange& c);
+    // Client: the seq of the next change of the stats of this player's character; grows for the whole session, in
+    // every world, never 0.
+    uint32_t nextStatChangeSeq();
     // Host: the changes the clients have sent since the last call, oldest first, with playerId of the sender (its
     // entityId may name the character it had before a respawn).
     auto     takeStatChanges() -> std::vector<PlayerStatChange>;
@@ -169,13 +189,13 @@ class NetSession final {
     // Npcs and items on the ground of the host's world (MP-19, MP-22): the host has them all, the clients create
     // only the ones the host spawns.
     using Entity = NetProtocol::SpawnEntity;
-    // Host: every npc of its world other than the players' characters and every item on the ground, called every
-    // frame. The clients are
-    // sent the ones they don't have yet (a new id, or an id now naming another instance) and told which are
-    // gone; the rest only keeps what newcomers get right after Welcome up to date. Ignored on a client.
-    void     setEntities(std::vector<Entity> list);
-    // Entities of the host's world by id: on the host as last set, on a client as spawned by the host.
-    auto     entities() const -> const std::map<uint32_t,Entity>& { return entityMap; }
+    // Host: every npc of its world w other than the players' characters and every item on the ground, called every
+    // frame. The clients whose players are in w are sent the ones they don't have yet (a new id, or an id now naming
+    // another instance) and told which are gone; the rest only keeps what newcomers get right after Welcome up to
+    // date. Ignored on a client and for worlds not attached.
+    void     setEntities(WorldId w, std::vector<Entity> list);
+    // Entities of world w by id: on the host as last set, on a client as spawned by the host (only for its own world).
+    auto     entities(WorldId w) const -> const std::map<uint32_t,Entity>&;
     // Grows with every change of entities() on a client: its world needs to follow when it differs from the
     // one it followed last. Stays 0 on the host.
     uint64_t entitiesVersion() const { return entityVersion; }
@@ -195,13 +215,13 @@ class NetSession final {
     static constexpr size_t   NpcPacketBytes     = 1100;
     // client: npc states received and not taken yet, at most this many (the oldest go)
     static constexpr size_t   MaxPendingNpcStates = 8192;
-    // Host: true when NpcStateIntervalMs have passed since the npc states were last sent.
-    bool     npcStatesDue() const;
-    // Host: the states of the npcs of its world (seq and time are filled in here), at least of the ones near a
-    // player. When due, every client gets the ones near its player's character (its latest PlayerState, else where
-    // it was spawned) that it hasn't got yet, that have changed within NpcRepeatMs or haven't been sent for
-    // NpcRefreshMs. Ignored on a client and while not due.
-    void     setNpcStates(const std::vector<NpcState>& list);
+    // Host: true when NpcStateIntervalMs have passed since the npc states of world w were last sent.
+    bool     npcStatesDue(WorldId w) const;
+    // Host: the states of the npcs of its world w (seq and time are filled in here), at least of the ones near a
+    // player. When due, every client whose player is in w gets the ones near its player's character (its latest
+    // PlayerState, else where it was spawned) that it hasn't got yet, that have changed within NpcRepeatMs or haven't
+    // been sent for NpcRefreshMs. Ignored on a client, for worlds not attached and while not due.
+    void     setNpcStates(WorldId w, const std::vector<NpcState>& list);
     // Client: the npc states received from the host since the last call, oldest first.
     auto     takeNpcStates() -> std::vector<NpcState>;
 
@@ -211,22 +231,23 @@ class NetSession final {
     using MobState  = NetProtocol::MobState;
     using PlayerMob = NetProtocol::PlayerMob;
     using MobTaken  = NetProtocol::MobTaken;
-    // Host: a mob of its world is not as the world file placed it any more, or has changed again. Sent to every client
-    // when it differs from the last one set for the mob or carries a trigger; newcomers get the latest one of every
-    // mob (without the trigger) right after Welcome. Ignored on a client.
+    // Host: a mob of its world m.world is not as the world file placed it any more, or has changed again. Sent to every
+    // client whose player is in that world when it differs from the last one set for the mob or carries a trigger;
+    // newcomers get the latest one of every mob of their world (without the trigger) right after Welcome. Ignored on a
+    // client and for worlds not attached.
     void     setMob(const MobState& m);
-    // The mobs of the host's world that have changed, by mob: on the host as set, on a client as received, all
-    // without their triggers.
-    auto     mobs() const -> const std::map<uint32_t,MobState>& { return mobMap; }
+    // The mobs of world w that have changed, by mob: on the host as set, on a client as received (only for its own
+    // world), all without their triggers.
+    auto     mobs(WorldId w) const -> const std::map<uint32_t,MobState>&;
     // client: mob changes received and not taken yet, at most this many (the oldest go)
     static constexpr size_t MaxPendingMobs = 4096;
-    // Client: the mob changes received from the host since the last call, oldest first, with their triggers; the
+    // Client: the mob changes of its world received from the host since the last call, oldest first, with their triggers; the
     // trigger of a change this player's own character made (MobState::by) is left out: its world has sent it already.
     auto     takeMobChanges() -> std::vector<MobState>;
     // Client: sends what this player's character did with a mob to the host (playerId is filled in here); false when
     // offline, and on the host.
     bool     sendMob(const PlayerMob& e);
-    // Host: what the clients' characters did with mobs since the last call, oldest first.
+    // Host: what the clients' characters did with mobs of the worlds they are in since the last call, oldest first.
     auto     takePlayerMobs() -> std::vector<PlayerMob>;
     // Host: the answer to a Take of player pid. Ignored on a client and for players not in the session.
     void     answerMobTake(PlayerId pid, const MobTaken& answer);
@@ -261,6 +282,9 @@ class NetSession final {
                          NetTransport::Channel ch = NetTransport::Reliable);
     void     sendOthers (NetTransport::PeerId except, const NetProtocol::Message& msg,
                          NetTransport::Channel ch = NetTransport::Reliable);
+    // host: to every client whose player is in world w, but except
+    void     sendWorld  (WorldId w, NetTransport::PeerId except, const NetProtocol::Message& msg,
+                         NetTransport::Channel ch = NetTransport::Reliable);
     void     notify     (const std::string& text);
     void     chatLine   (PlayerId from, std::string_view text);
 
@@ -269,7 +293,19 @@ class NetSession final {
     State                                            st     = State::Connecting;
     PlayerId                                         self   = NoPlayer;
     std::string                                      name;
-    std::string                                      world;
+    // what the session has of each world: on the host of the ones attached, on a client the names of all and the
+    // contents of its own
+    struct WorldData {
+      std::string                                    name;
+      std::map<uint32_t,Entity>                      entities;
+      std::map<uint32_t,MobState>                    mobs;
+      uint32_t                                       npcSeq    = 0;
+      uint64_t                                       npcSentAt = 0;
+      };
+    std::map<WorldId,WorldData>                      worlds;
+    WorldId                                          curWorld    = NetProtocol::NoWorld;
+    WorldId                                          lastWorld   = NetProtocol::NoWorld;
+    bool                                             curAttached = false;
     bool                                             worldJoined = false;
     uint64_t                                         startTime = 0;
 
@@ -294,9 +330,8 @@ class NetSession final {
     std::optional<PlayerStats>                       ownStats;
     uint64_t                                         statsVer = 0;
     std::vector<PlayerStatChange>                    statChanges;
-    std::map<uint32_t,Entity>                        entityMap;
+    uint32_t                                         statSeq = 0;
     uint64_t                                         entityVersion = 0;
-    std::map<uint32_t,MobState>                      mobMap;
     std::vector<MobState>                            mobChanges;
     std::vector<PlayerMob>                           mobEvents;
     std::vector<MobTaken>                            mobAnswers;
@@ -308,8 +343,6 @@ class NetSession final {
       uint64_t sent    = 0;
       };
     std::map<PlayerId,std::unordered_map<uint32_t,NpcSent>> npcSent;
-    uint32_t                                         npcSeq     = 0;
-    uint64_t                                         npcSentAt  = 0;
     std::vector<NpcState>                            npcStates;
     // host: last time of its world set and last one sent (with when); client: the host's time not taken yet
     std::optional<int64_t>                           worldTime;

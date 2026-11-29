@@ -14,6 +14,8 @@
 //    ones are spawned, missing ones despawned, only changes bump the clients' version;
 //  - npc states reach the clients near the npcs only, intact and split into packets; unchanged npcs
 //    are repeated for NpcRepeatMs, then sent only every NpcRefreshMs; a change is sent at once;
+//  - worlds (MP-38): a world the host loads later gets a new id the clients learn; what is about a world goes only to
+//    the players in it, and nobody takes what is about a world it is not in;
 //  - a client leaving is announced to the others.
 // Usage: NetSessionTest <port>. Exits with 0 on success.
 
@@ -93,7 +95,7 @@ NpcsGot pumpNpcs(Player& host, Player& diego, Player& milten, const std::vector<
   NpcsGot got;
   auto end = Clock::now() + std::chrono::milliseconds(ms);
   while(Clock::now()<end) {
-    host.session->setNpcStates(list);
+    host.session->setNpcStates(host.session->worldId(), list);
     for(auto p:{&host,&diego,&milten})
       p->session->poll();
     for(auto& s:diego.session->takeNpcStates())
@@ -107,8 +109,8 @@ NpcsGot pumpNpcs(Player& host, Player& diego, Player& milten, const std::vector<
 
 // diego's character is at 110,200,300 (its last state), milten's at 7,8,9 (spawned there, no state)
 void testNpcStates(Player& host, Player& diego, Player& milten) {
-  check(!diego.session->npcStatesDue(), "clients send no npc states");
-  diego.session->setNpcStates({{50}});
+  check(!diego.session->npcStatesDue(1), "clients send no npc states");
+  diego.session->setNpcStates(1, {{50}});
 
   NetSession::NpcState near;
   near.entityId = 50;
@@ -133,9 +135,9 @@ void testNpcStates(Player& host, Player& diego, Player& milten) {
           "npc states come with growing seq and time");
 
   std::this_thread::sleep_for(std::chrono::milliseconds(NetSession::NpcStateIntervalMs+10));
-  check(host.session->npcStatesDue(), "npc states are due after NpcStateIntervalMs");
-  host.session->setNpcStates({near, far});
-  check(!host.session->npcStatesDue(), "the next npc states wait for NpcStateIntervalMs");
+  check(host.session->npcStatesDue(1), "npc states are due after NpcStateIntervalMs");
+  host.session->setNpcStates(1, {near, far});
+  check(!host.session->npcStatesDue(1), "the next npc states wait for NpcStateIntervalMs");
 
   // unchanged, and past NpcRepeatMs: nothing until NpcRefreshMs; a change is sent at once
   pumpNpcs(host, diego, milten, {near, far}, int(NetSession::NpcRepeatMs));
@@ -189,10 +191,10 @@ void testSession(uint16_t port) {
   check(!host.session->takeJoinedWorld(), "the host joins no world");
 
   // the host spawned characters for itself and Diego before Milten came
-  host.session->setAvatar({NetSession::HostPlayer, 10, 1, 2, 3, 90});
-  host.session->setAvatar({diego.session->playerId(), 11, 4, 5, 6, 180});
-  host.session->setAvatar({99, 12, 0, 0, 0, 0}); // no such player
-  diego.session->setAvatar({diego.session->playerId(), 13, 0, 0, 0, 0}); // clients can't
+  host.session->setAvatar({NetSession::HostPlayer, 10, 0, 1, 2, 3, 90});
+  host.session->setAvatar({diego.session->playerId(), 11, 0, 4, 5, 6, 180});
+  host.session->setAvatar({99, 12, 0, 0, 0, 0, 0}); // no such player
+  diego.session->setAvatar({diego.session->playerId(), 13, 0, 0, 0, 0, 0}); // clients can't
   ok = runUntil({&host,&diego}, [&]{
     auto a = diego.session->avatar(diego.session->playerId());
     return diego.session->avatar(NetSession::HostPlayer)!=nullptr && a!=nullptr && a->entityId==11;
@@ -249,10 +251,10 @@ void testSession(uint16_t port) {
   time = milten.session->takeWorldTime();
   check(time && *time==22*hour, "a newcomer gets the host's time");
 
-  host.session->setAvatar({milten.session->playerId(), 14, 7, 8, 9, 0});
+  host.session->setAvatar({milten.session->playerId(), 14, 0, 7, 8, 9, 0});
   // the same id again (a moved character) is not resent, a new id is
-  host.session->setAvatar({NetSession::HostPlayer, 10, 50, 50, 50, 0});
-  host.session->setAvatar({diego.session->playerId(), 15, 4, 5, 6, 180});
+  host.session->setAvatar({NetSession::HostPlayer, 10, 0, 50, 50, 50, 0});
+  host.session->setAvatar({diego.session->playerId(), 15, 0, 4, 5, 6, 180});
   ok = runUntil({&host,&diego,&milten}, [&]{
     auto m = diego.session->avatar(milten.session->playerId());
     auto d = milten.session->avatar(diego.session->playerId());
@@ -530,8 +532,8 @@ void testSession(uint16_t port) {
   }
 
   // hits: host -> clients only
-  host.session->sendHit({10, 15, 80, 20, NetSession::Hit::Effect|NetSession::Hit::Stumble});
-  diego.session->sendHit({15, 10, 0, 999, 0}); // clients can't
+  host.session->sendHit(1, {10, 15, 80, 20, NetSession::Hit::Effect|NetSession::Hit::Stumble});
+  diego.session->sendHit(1, {15, 10, 0, 999, 0}); // clients can't
   std::vector<NetSession::Hit> diegoHits, miltenHits;
   ok = runUntil({&host,&diego,&milten}, [&]{
     for(auto& h:diego.session->takeHits())  diegoHits.push_back(h);
@@ -545,7 +547,7 @@ void testSession(uint16_t port) {
   check(host.session->takeHits().empty(), "the host takes no hits from anyone");
 
   // respawn: reaches every client once, a newcomer gets the character without the flag
-  host.session->setAvatar({diegoId, 16, 1, 2, 3, 45, NetSession::Avatar::Respawn});
+  host.session->setAvatar({diegoId, 16, 0, 1, 2, 3, 45, NetSession::Avatar::Respawn});
   std::vector<NetSession::Avatar> diegoResp, miltenResp;
   ok = runUntil({&host,&diego,&milten}, [&]{
     for(auto& a:diego.session->takeRespawns())  diegoResp.push_back(a);
@@ -561,49 +563,49 @@ void testSession(uint16_t port) {
   // npcs: 30 and 31 spawned, then 31 gone, 30 moved (not sent), 32 new and 33 new with 30's old instance
   using Ent = NetSession::Entity;
   const auto Npc = NetProtocol::EntityKind::Npc;
-  diego.session->setEntities({{40, Npc, 7}}); // clients can't
-  host.session->setEntities({{31, Npc, 200, 1, 2, 3, 90, 50}, {30, Npc, 100, 4, 5, 6, 0, 40, Ent::Unconscious}});
+  diego.session->setEntities(1, {{40, 0, Npc, 7}}); // clients can't
+  host.session->setEntities(1, {{31, 0, Npc, 200, 1, 2, 3, 90, 50}, {30, 0, Npc, 100, 4, 5, 6, 0, 40, Ent::Unconscious}});
   ok = runUntil({&host,&diego,&milten}, [&]{
-    return diego.session->entities().size()==2 && milten.session->entities().size()==2;
+    return diego.session->entities(1).size()==2 && milten.session->entities(1).size()==2;
     });
   check(ok, "npcs reach every client");
   check(host.session->entitiesVersion()==0 && diego.session->entitiesVersion()==2, "only clients count npc changes");
   if(ok) {
-    auto& e = diego.session->entities().at(30);
+    auto& e = diego.session->entities(1).at(30);
     check(e.instance==100 && e.x==4 && e.hp==40 && e.flags==Ent::Unconscious, "an npc arrives intact");
     }
-  host.session->setEntities({{30, Npc, 100, 7, 8, 9, 0, 0, Ent::Dead}, {32, Npc, 300}, {33, Npc, 100}});
+  host.session->setEntities(1, {{30, 0, Npc, 100, 7, 8, 9, 0, 0, Ent::Dead}, {32, 0, Npc, 300}, {33, 0, Npc, 100}});
   ok = runUntil({&host,&diego,&milten}, [&]{
-    return diego.session->entities().count(33)>0 && milten.session->entities().count(33)>0;
+    return diego.session->entities(1).count(33)>0 && milten.session->entities(1).count(33)>0;
     });
-  check(ok && diego.session->entities().count(31)==0 && diego.session->entities().size()==3,
+  check(ok && diego.session->entities(1).count(31)==0 && diego.session->entities(1).size()==3,
         "npcs gone from the host's world are despawned, new ones spawned");
-  check(ok && diego.session->entities().at(30).x==4, "a known npc isn't sent again");
+  check(ok && diego.session->entities(1).at(30).x==4, "a known npc isn't sent again");
   check(diego.session->entitiesVersion()==5, "every spawn and despawn counts");
-  host.session->setEntities({{30, Npc, 101}, {32, Npc, 300}, {33, Npc, 100}});
-  ok = runUntil({&host,&diego,&milten}, [&]{ return diego.session->entities().at(30).instance==101; });
+  host.session->setEntities(1, {{30, 0, Npc, 101}, {32, 0, Npc, 300}, {33, 0, Npc, 100}});
+  ok = runUntil({&host,&diego,&milten}, [&]{ return diego.session->entities(1).at(30).instance==101; });
   check(ok, "an id naming another npc is spawned again");
 
   // items on the ground are entities too, with a count and an orientation (MP-22)
   const auto Item = NetProtocol::EntityKind::Item;
-  Ent gold{34, Item, 500, 10, 20, 30, 0, 0, Ent::Dynamic};
+  Ent gold{34, 0, Item, 500, 10, 20, 30, 0, 0, Ent::Dynamic};
   gold.count = 25;
   gold.axes  = {0,0,1, 0,1,0, -1,0,0};
-  host.session->setEntities({{30, Npc, 101}, {32, Npc, 300}, {33, Npc, 100}, gold});
-  ok = runUntil({&host,&diego,&milten}, [&]{ return diego.session->entities().count(34)>0; });
-  check(ok && diego.session->entities().at(34).kind==Item && diego.session->entities().at(34).count==25 &&
-        diego.session->entities().at(34).axes==gold.axes, "an item arrives intact");
-  host.session->setEntities({{30, Npc, 101}, {32, Npc, 300}, {33, Npc, 100}});
-  ok = runUntil({&host,&diego,&milten}, [&]{ return diego.session->entities().count(34)==0; });
+  host.session->setEntities(1, {{30, 0, Npc, 101}, {32, 0, Npc, 300}, {33, 0, Npc, 100}, gold});
+  ok = runUntil({&host,&diego,&milten}, [&]{ return diego.session->entities(1).count(34)>0; });
+  check(ok && diego.session->entities(1).at(34).kind==Item && diego.session->entities(1).at(34).count==25 &&
+        diego.session->entities(1).at(34).axes==gold.axes, "an item arrives intact");
+  host.session->setEntities(1, {{30, 0, Npc, 101}, {32, 0, Npc, 300}, {33, 0, Npc, 100}});
+  ok = runUntil({&host,&diego,&milten}, [&]{ return diego.session->entities(1).count(34)==0; });
   check(ok, "an item taken from the ground is despawned");
 
   testNpcStates(host, diego, milten);
 
   // mobs (MP-24): the host sends every change of its mobs, the clients send what their characters did
   using Mob = NetSession::MobState;
-  diego.session->setMob({50, 1}); // clients can't
-  host.session->setMob({50, 1, Mob::Cracked, NetProtocol::MobTrigger::Trigger, diegoId});
-  host.session->setMob({51, 0, 0, NetProtocol::MobTrigger::None, 0, {{600, 3}}});
+  diego.session->setMob({1, 50, 1}); // clients can't
+  host.session->setMob({1, 50, 1, Mob::Cracked, NetProtocol::MobTrigger::Trigger, diegoId});
+  host.session->setMob({1, 51, 0, 0, NetProtocol::MobTrigger::None, 0, {{600, 3}}});
   std::vector<Mob> diegoMobs, miltenMobs;
   ok = runUntil({&host,&diego,&milten}, [&]{
     for(auto& m:diego.session->takeMobChanges())  diegoMobs.push_back(m);
@@ -615,10 +617,10 @@ void testSession(uint16_t port) {
         miltenMobs[0].trigger==NetProtocol::MobTrigger::Trigger && miltenMobs[1].items.size()==1,
         "a mob change arrives intact, with its trigger");
   check(ok && diegoMobs[0].trigger==NetProtocol::MobTrigger::None, "the trigger of a player's own change is left out");
-  check(diego.session->mobs().size()==2 && diego.session->mobs().at(50).trigger==NetProtocol::MobTrigger::None,
+  check(diego.session->mobs(1).size()==2 && diego.session->mobs(1).at(50).trigger==NetProtocol::MobTrigger::None,
         "a client keeps the mobs without their triggers");
-  host.session->setMob({50, 1, Mob::Cracked});
-  host.session->setMob({51, 1, 0, NetProtocol::MobTrigger::None, 0, {{600, 3}}});
+  host.session->setMob({1, 50, 1, Mob::Cracked});
+  host.session->setMob({1, 51, 1, 0, NetProtocol::MobTrigger::None, 0, {{600, 3}}});
   diegoMobs.clear();
   ok = runUntil({&host,&diego,&milten}, [&]{
     for(auto& m:diego.session->takeMobChanges()) diegoMobs.push_back(m);
@@ -626,7 +628,7 @@ void testSession(uint16_t port) {
     });
   check(ok && diegoMobs.size()==1 && diegoMobs[0].mob==51, "an unchanged mob is not sent again");
 
-  NetSession::PlayerMob dmob{0, 16, 51, NetProtocol::MobMove::Take, NetProtocol::NoMobState, 0,
+  NetSession::PlayerMob dmob{0, 16, 1, 51, NetProtocol::MobMove::Take, NetProtocol::NoMobState, 0,
                              NetProtocol::MobTrigger::None, 600, 2};
   check(diego.session->sendMob(dmob), "client sends what its character did with a mob");
   check(!host.session->sendMob(dmob), "the host sends no mob use");
@@ -644,7 +646,7 @@ void testSession(uint16_t port) {
     });
   check(ok && hostMobs.size()==1 && hostMobs[0].playerId==diegoId && hostMobs[0].count==2,
         "the host gets a player's mob use, not one with another's character");
-  host.session->answerMobTake(diegoId, {51, 600, 2, 1});
+  host.session->answerMobTake(diegoId, {1, 51, 600, 2, 1});
   std::vector<NetSession::MobTaken> diegoAnswers;
   ok = runUntil({&host,&diego,&milten}, [&]{
     for(auto& a:diego.session->takeMobAnswers()) diegoAnswers.push_back(a);
@@ -673,13 +675,13 @@ void testSession(uint16_t port) {
   gorn.session = NetSession::connect("127.0.0.1", port, "Gorn");
   gorn.attach("Gorn");
   ok = runUntil({&host,&diego,&milten,&gorn}, [&]{
-    return gorn.session->avatar(diegoId)!=nullptr && gorn.session->entities().size()==3;
+    return gorn.session->avatar(diegoId)!=nullptr && gorn.session->entities(1).size()==3;
     });
   check(ok && gorn.session->avatar(diegoId)->entityId==16 && gorn.session->avatar(diegoId)->flags==0 &&
         gorn.session->takeRespawns().empty(), "a newcomer gets a respawned character as a plain one");
-  check(ok && gorn.session->entities().at(30).instance==101 && gorn.session->entities().at(32).instance==300,
+  check(ok && gorn.session->entities(1).at(30).instance==101 && gorn.session->entities(1).at(32).instance==300,
         "a newcomer gets the npcs as they are now");
-  ok = runUntil({&host,&diego,&milten,&gorn}, [&]{ return gorn.session->mobs().size()==2; });
+  ok = runUntil({&host,&diego,&milten,&gorn}, [&]{ return gorn.session->mobs(1).size()==2; });
   {
   auto gm = gorn.session->takeMobChanges();
   check(ok && gm.size()==2 && gm[0].trigger==NetProtocol::MobTrigger::None && gm[1].state==1,
@@ -700,8 +702,42 @@ void testSession(uint16_t port) {
   ok = runUntil({&host,&diego,&milten}, [&]{ return diego.saw("Gorn left the game"); });
   check(ok, "the newcomer leaves again");
 
-  // leaving
   const auto miltenId = milten.session->playerId();
+  // worlds (MP-38): the host's first world keeps the id of Welcome, a world loaded later gets a new one
+  check(host.session->worldId()==1 && diego.session->worldId()==1 && host.session->playerWorld(diegoId)==1,
+        "every player starts in the host's world");
+  check(host.session->attachWorld("NEWWORLD.ZEN")==1, "the host's first world takes the id of the session");
+  check(diego.session->attachWorld("NEWWORLD.ZEN")==1, "a client's world is the one of its player");
+  check(host.session->attachWorld("ADDONWORLD.ZEN")==2 && host.session->worldId()==2 &&
+        host.session->entities(1).empty(), "a world loaded later gets a new id, the old one is dropped");
+  ok = runUntil({&host,&diego,&milten}, [&]{
+    return diego.session->worldName(2)=="ADDONWORLD.ZEN" && milten.session->worldName(2)=="ADDONWORLD.ZEN";
+    });
+  check(ok && diego.session->worldId()==1, "the clients learn the name of a new world of the host");
+  check(host.session->playerWorld(miltenId)==2 && host.session->avatar(miltenId)==nullptr,
+        "the players' characters are spawned again in the host's new world");
+  // the clients haven't followed the host there (MP-31): what is about the new world is not theirs yet
+  milten.session->takeMobChanges();
+  diego.session->takeMobChanges();
+  host.session->setAvatar({diegoId, 21, 2, 1, 2, 3, 0});
+  host.session->setAvatar({NetSession::HostPlayer, 23, 0, 0, 0, 0, 0});
+  host.session->setEntities(2, {{60, 0, Npc, 100}});
+  host.session->setMob({2, 70, 1});
+  runUntil({&host,&diego,&milten}, [&]{ return false; });
+  check(host.session->playerWorld(diegoId)==2 && diego.session->avatar(diegoId)->world==2,
+        "the world of a character reaches every client");
+  check(diego.session->entities(1).count(60)==0 && diego.session->entities(2).empty() &&
+        diego.session->takeMobChanges().empty() && milten.session->entities(1).count(60)==0 &&
+        milten.session->takeMobChanges().empty(), "a client ignores what is about a world it is not in");
+  diego.session->sendMob(dmob); // about world 1, where the host doesn't have diego's character any more
+  hostMobs.clear();
+  runUntil({&host,&diego,&milten}, [&]{
+    for(auto& m:host.session->takePlayerMobs()) hostMobs.push_back(m);
+    return false;
+    });
+  check(hostMobs.empty(), "the host ignores what a player does in a world its character is not in");
+
+  // leaving
   milten.session.reset();
   ok = runUntil({&host,&diego}, [&]{ return diego.saw("Milten left the game") && host.saw("Milten left the game"); });
   check(ok, "a leaving client is announced");
@@ -717,7 +753,7 @@ void testSession(uint16_t port) {
   ok = runUntil({&diego}, [&]{ return diego.session->state()==NetSession::State::Closed; });
   check(ok, "client notices the host is gone");
   check(!diego.session->sendChat("anyone?"), "no chat once closed");
-  check(diego.session->entities().empty(), "the npcs are forgotten once closed");
+  check(diego.session->entities(1).empty(), "the npcs are forgotten once closed");
   }
 
 void testNoHost(uint16_t port) {
