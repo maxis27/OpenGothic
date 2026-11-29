@@ -44,6 +44,14 @@ class World;
 //    its mobs to the clients (a newcomer gets all of them), which follow it, except for the mob their hero is using at
 //    the moment. Only the first player to take an item out of a container gets it. The copies of a player's
 //    character play the animations of the mob its player uses;
+//  - the host owns the stats of every player's character (MP-29): hit points, mana, attributes, protection, weapon
+//    skills, level, experience. Its copies of the other players' characters regenerate and die of what its scripts do
+//    to them (a swampdrone's explosion) like its npcs, with a Hit for the clients. A client's own world changes the
+//    stats of its hero too (an item's effect, a fall, the mana of a spell): it reports each change to the host, which
+//    applies it to its copy; putting items on and off it leaves out, the host's copy does that itself (MP-23). The
+//    host sends the stats of every character whenever they change; a client takes the ones of its hero over with the
+//    changes the host hasn't applied yet on top, and the ones of the other players' characters as they are. The
+//    hero of a client doesn't regenerate on its own;
 //  - the host sends the time of day of its world, the clients take it over (MP-12);
 //  - characters of players who left are removed, all of them once the session is gone.
 // Called every frame. A newly loaded world has no remote players yet and is filled again.

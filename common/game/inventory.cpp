@@ -10,6 +10,7 @@
 #include "game/gamescript.h"
 #include "serialize.h"
 #include "gothic.h"
+#include "net/netprotocol.h"
 
 using namespace Tempest;
 
@@ -451,6 +452,18 @@ void Inventory::unequip(Item *it, Npc &owner) {
   }
 
 bool Inventory::setSlot(Item *&slot, Item* next, Npc& owner, bool force) {
+  // multiplayer client: the host's copy of the hero equips the same and changes its stats on its own (MP-29)
+  if(!owner.isPlayer() || !Gothic::inst().isNetClient())
+    return implSetSlot(slot,next,owner,force);
+  NetProtocol::Stats before, after;
+  owner.netStats(before);
+  const bool ret = implSetSlot(slot,next,owner,force);
+  owner.netStats(after);
+  owner.world().addNetStatShift(before,after);
+  return ret;
+  }
+
+bool Inventory::implSetSlot(Item *&slot, Item* next, Npc& owner, bool force) {
   GameScript& vm = owner.world().script();
 
   if(next!=nullptr) {
@@ -950,13 +963,11 @@ bool Inventory::use(size_t cls, Npc &owner, uint8_t slotHint, bool force) {
 
   // owner.stopDlgAnim();
   setCurrentItem(it->clsId());
-  const int32_t hp    = owner.attribute(ATR_HITPOINTS);
-  const int32_t hpMax = owner.attribute(ATR_HITPOINTSMAX);
   if(itData.on_state[0]!=0){
     auto& vm = owner.world().script();
     vm.invokeItem(&owner,uint32_t(itData.on_state[0]));
     }
-  owner.onItemUsed(cls, owner.attribute(ATR_HITPOINTS)-hp, owner.attribute(ATR_HITPOINTSMAX)-hpMax);
+  owner.onItemUsed(cls);
 
   if(deleteLater)
     owner.delItem(cls,1);

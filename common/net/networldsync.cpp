@@ -4,6 +4,7 @@
 #include <Tempest/Log>
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <map>
 #include <optional>
 #include <vector>
@@ -926,7 +927,7 @@ void replayItem(World& world, Npc& npc, const NetSession::PlayerItem& e) {
       if(!isItemInstance(world, e.instance))
         Log::e("multiplayer: unknown item ", e.instance, " used by ", npc.displayName());
       else
-        npc.netUseItem(e.instance, e.hp, e.hpMax);
+        npc.netUseItem(e.instance);
       break;
     }
   }
@@ -1291,6 +1292,190 @@ void applyStates(NetSession& session, World& world) {
     }
   }
 
+using Stats = NetProtocol::Stats;
+
+template<class F>
+Stats combine(const Stats& a, const Stats& b, F f) {
+  Stats r;
+  for(size_t i=0; i<r.attributes.size(); ++i)
+    r.attributes[i] = f(a.attributes[i], b.attributes[i]);
+  for(size_t i=0; i<r.protection.size(); ++i)
+    r.protection[i] = f(a.protection[i], b.protection[i]);
+  for(size_t i=0; i<r.hitChance.size(); ++i)
+    r.hitChance[i] = f(a.hitChance[i], b.hitChance[i]);
+  r.level   = f(a.level,   b.level);
+  r.exp     = f(a.exp,     b.exp);
+  r.expNext = f(a.expNext, b.expNext);
+  r.lp      = f(a.lp,      b.lp);
+  return r;
+  }
+
+// wrapping arithmetic: the values come from the network
+Stats operator + (const Stats& a, const Stats& b) {
+  return combine(a, b, [](int32_t x, int32_t y) { return int32_t(uint32_t(x)+uint32_t(y)); });
+  }
+
+Stats operator - (const Stats& a, const Stats& b) {
+  return combine(a, b, [](int32_t x, int32_t y) { return int32_t(uint32_t(x)-uint32_t(y)); });
+  }
+
+// hit points and mana within their maximums; hit points may stay at 0 or below, for checkHealth to kill
+void clampStats(Stats& s) {
+  auto& a = s.attributes;
+  a[ATR_HITPOINTSMAX] = std::max(a[ATR_HITPOINTSMAX], 1);
+  a[ATR_HITPOINTS]    = std::min(a[ATR_HITPOINTS], a[ATR_HITPOINTSMAX]);
+  a[ATR_MANAMAX]      = std::max(a[ATR_MANAMAX], 0);
+  a[ATR_MANA]         = std::clamp(a[ATR_MANA], 0, a[ATR_MANAMAX]);
+  }
+
+// client: the stats of the local hero as the host has them, and the changes its own world has made to them that the
+// host hasn't applied yet (MP-29)
+struct OwnStats {
+  const NetSession* session  = nullptr;
+  const World*      world    = nullptr;
+  uint32_t          entityId = 0;
+  std::deque<NetProtocol::PlayerStatChange> pending;
+  Stats             expected;   // what the hero had at the end of the last frame
+  };
+OwnStats ownStats;
+uint32_t ownStatSeq = 0;        // grows for good: the host acknowledges by it
+
+// client: reports what the hero's own world has changed in its stats since the last frame: an item's effect, a fall,
+// the mana of a spell; not what putting items on and off did (the host's copy does that itself), nor what came from
+// the host (takeOwnStats)
+void sendStatChanges(NetSession& session, World& world) {
+  Npc&              hero = *world.player();
+  const NetEntityId id   = world.netEntities().id(hero);
+  const Stats       shift = world.takeNetStatShift();
+  auto&             own  = ownStats;
+  if(!id)
+    return;
+  Stats cur;
+  hero.netStats(cur);
+  if(own.session!=&session || own.world!=&world || own.entityId!=id.value) {
+    // another session, world or character (respawned): nothing the host still has to apply
+    own.session  = &session;
+    own.world    = &world;
+    own.entityId = id.value;
+    own.pending.clear();
+    own.expected = cur;
+    return;
+    }
+  const Stats delta = cur - own.expected - shift;
+  own.expected = cur;
+  if(delta==Stats())
+    return;
+  NetProtocol::PlayerStatChange c;
+  c.entityId = id.value;
+  c.seq      = ++ownStatSeq;
+  if(c.seq==0)
+    c.seq = ++ownStatSeq;
+  c.delta    = delta;
+  if(session.sendStatChange(c))
+    own.pending.push_back(c);
+  }
+
+// client: takes the stats of the hero over from the host, with the changes the host hasn't applied yet on top; the
+// stats of the other players' characters as the host has them
+void receiveStats(NetSession& session, World& world) {
+  auto& ids  = world.netEntities();
+  Npc&  hero = *world.player();
+  auto& own  = ownStats;
+  if(own.session==&session && own.world==&world && ids.id(hero)==NetEntityId{own.entityId}) {
+    if(auto s = session.takeOwnStats(); s && s->entityId==own.entityId) {
+      while(!own.pending.empty() && int32_t(s->ack-own.pending.front().seq)>=0)
+        own.pending.pop_front();
+      Stats want = s->stats;
+      for(auto& c:own.pending)
+        want = want + c.delta;
+      clampStats(want);
+      // a hero down keeps its hit points: it got up or died by the host's word (Hit, PlayerSpawn), not by these
+      if(hero.isDown())
+        want.attributes[ATR_HITPOINTS] = hero.attribute(ATR_HITPOINTS);
+      hero.setNetStats(want);
+      }
+    // whatever the host did to the hero this frame (hits, respawn, these stats) is not the hero's world's own change
+    hero.netStats(own.expected);
+    world.takeNetStatShift();
+    }
+
+  // the copies take new stats over as they come; in between they keep their hit points and mana (a Hit has come
+  // before the stats that follow from it) but not what putting items on and off has done to them (on_equip)
+  static const NetSession* seenSession = nullptr;
+  static uint64_t          seenVersion = 0;
+  const bool fresh = seenSession!=&session || seenVersion!=session.statsVersion();
+  seenSession = &session;
+  seenVersion = session.statsVersion();
+  for(auto& r:world.remotePlayers()) {
+    auto* s = session.playerStats(r.playerId);
+    if(s==nullptr || ids.id(*r.npc)!=NetEntityId{s->entityId})
+      continue;
+    Stats cur, want = s->stats;
+    r.npc->netStats(cur);
+    if(!fresh) {
+      want.attributes[ATR_HITPOINTS] = std::min(cur.attributes[ATR_HITPOINTS], want.attributes[ATR_HITPOINTSMAX]);
+      want.attributes[ATR_MANA]      = std::min(cur.attributes[ATR_MANA],      want.attributes[ATR_MANAMAX]);
+      }
+    if(cur!=want)
+      r.npc->setNetStats(want);
+    }
+  }
+
+// host: applies the changes the clients' worlds have made to the stats of their characters, and acknowledges them
+std::map<uint32_t,uint32_t>& statAcks(const NetSession& session) {
+  static const NetSession*         owner = nullptr;
+  static std::map<uint32_t,uint32_t> acks;
+  if(owner!=&session) {
+    owner = &session;
+    acks.clear();
+    }
+  std::erase_if(acks, [&session](auto& a){ return session.playerList().count(a.first)==0; });
+  return acks;
+  }
+
+void receiveStatChanges(NetSession& session, World& world) {
+  auto& ids  = world.netEntities();
+  auto& acks = statAcks(session);
+  for(auto& c:session.takeStatChanges()) {
+    if(session.playerList().count(c.playerId)==0)
+      continue;
+    acks[c.playerId] = c.seq; // a change for a character respawned since is dropped, but answered all the same
+    Npc* npc = world.remotePlayer(c.playerId);
+    if(npc==nullptr || ids.id(*npc)!=NetEntityId{c.entityId})
+      continue;
+    Stats s;
+    npc->netStats(s);
+    Stats next = s + c.delta;
+    clampStats(next);
+    if(npc->isDead())
+      next.attributes[ATR_HITPOINTS] = s.attributes[ATR_HITPOINTS];
+    npc->setNetStats(next); // hit points at 0 or below: the copy dies in its tick (Npc::checkHealth), with a Hit
+    }
+  }
+
+// host: the stats of every player's character in its world, its own hero's too
+void sendStats(NetSession& session, World& world) {
+  auto& ids  = world.netEntities();
+  auto& acks = statAcks(session);
+  for(auto& [pid,name]:session.playerList()) {
+    Npc* npc = pid==session.playerId() ? world.player() : world.remotePlayer(pid);
+    if(npc==nullptr)
+      continue;
+    const NetEntityId id = ids.id(*npc);
+    if(!id)
+      continue;
+    NetSession::PlayerStats ps;
+    ps.playerId = pid;
+    ps.entityId = id.value;
+    if(auto a = acks.find(pid); a!=acks.end())
+      ps.ack = a->second;
+    npc->netStats(ps.stats);
+    clampStats(ps.stats);
+    ps.stats.attributes[ATR_HITPOINTS] = std::max(ps.stats.attributes[ATR_HITPOINTS], 0);
+    session.setStats(ps);
+    }
+  }
+
 }
 
 void NetWorldSync::tick(NetSession* session, World& world) {
@@ -1305,6 +1490,7 @@ void NetWorldSync::tick(NetSession* session, World& world) {
 
   if(!online || world.player()==nullptr) {
     world.takeNetHits(); // nobody to send them to
+    world.takeNetStatShift();
     world.takeNetItemEvents();
     world.takeNetMobEvents();
     world.clearNetTakes();
@@ -1312,12 +1498,14 @@ void NetWorldSync::tick(NetSession* session, World& world) {
     }
   if(session->isHost()) {
     tickHost(*session, world);
+    receiveStatChanges(*session, world);
     receiveItems(*session, world); // before sendEntities: the items taken go out with it
     sendEntities(*session, world);
     sendNpcStates(*session, world);
     receivePlayerMobs(*session, world); // before sendMobs: the players' changes go out with it
     sendMobs(*session, world);
     } else {
+    sendStatChanges(*session, world); // first: what follows comes from the host
     tickClient(*session, world);
     receiveAnswers(*session, world);
     receiveNpcs(*session, world);
@@ -1336,4 +1524,8 @@ void NetWorldSync::tick(NetSession* session, World& world) {
   receiveAttacks(*session, world);
   applyStates(*session, world);
   syncHits   (*session, world);
+  // after the hits: a client gets the hit points of a Hit, then the stats that follow from it
+  if(session->isHost())
+    sendStats(*session, world); else
+    receiveStats(*session, world);
   }

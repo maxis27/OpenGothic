@@ -165,6 +165,11 @@ class World final {
     static constexpr size_t MaxNetHits = 256;
     void                 addNetHit(const NetProtocol::Hit& hit);
     auto                 takeNetHits() -> std::vector<NetProtocol::Hit>;
+    // Multiplayer client: what putting items on and taking them off has changed in the stats of the local hero since
+    // the last call (Inventory::setSlot). The host's copy of the hero equips the same items and gets the same change
+    // on its own (MP-23), so NetWorldSync leaves it out of what the hero's world reports (MP-29).
+    void                 addNetStatShift(const NetProtocol::Stats& before, const NetProtocol::Stats& after);
+    auto                 takeNetStatShift() -> NetProtocol::Stats;
     Npc*                 findNpcByInstance(size_t instance, size_t n = 0);
     Item*                findItemByInstance(size_t instance, size_t n = 0);
     std::string_view     roomAt(const Tempest::Vec3& arr);
@@ -312,6 +317,7 @@ class World final {
     Npc*                                  npcPlayer=nullptr;
     std::vector<RemotePlayer>             remotePl;
     std::vector<NetProtocol::Hit>         netHits;
+    NetProtocol::Stats                    netStatShift;
     std::vector<NetProtocol::PlayerItem>  netItemEvents;
     std::vector<NetProtocol::PlayerMob>   netMobEvents;
     std::vector<NetMob>                   netMobCache;

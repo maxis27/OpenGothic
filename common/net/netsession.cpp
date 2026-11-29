@@ -254,6 +254,42 @@ void NetSession::onInventory(PlayerId from, PlayerInventory inv, NetTransport::P
     sendOthers(peer, inv);
   }
 
+void NetSession::setStats(const PlayerStats& s) {
+  if(!server || players.count(s.playerId)==0 || s.entityId==0)
+    return;
+  statsMap[s.playerId] = s;
+  if(st!=State::Online)
+    return;
+  const uint64_t now  = nowMs();
+  auto           sent = statsSent.find(s.playerId);
+  if(sent!=statsSent.end() && (sent->second.first==s || now-sent->second.second<StatsIntervalMs))
+    return;
+  statsSent[s.playerId] = {s, now};
+  sendOthers(NetTransport::InvalidPeer, s);
+  }
+
+auto NetSession::playerStats(PlayerId id) const -> const PlayerStats* {
+  auto it = statsMap.find(id);
+  return it==statsMap.end() ? nullptr : &it->second;
+  }
+
+auto NetSession::takeOwnStats() -> std::optional<PlayerStats> {
+  return std::exchange(ownStats, std::nullopt);
+  }
+
+bool NetSession::sendStatChange(const PlayerStatChange& c) {
+  if(server || st!=State::Online || c.entityId==0 || c.seq==0)
+    return false;
+  PlayerStatChange msg = c;
+  msg.playerId = self;
+  send(hostPeer, msg);
+  return true;
+  }
+
+auto NetSession::takeStatChanges() -> std::vector<PlayerStatChange> {
+  return std::exchange(statChanges, {});
+  }
+
 void NetSession::answerTake(PlayerId pid, const ItemTaken& answer) {
   if(!server || answer.item==0)
     return;
@@ -471,6 +507,10 @@ void NetSession::clearWorld() {
   inventories.clear();
   latestInventory.clear();
   inventorySent.reset();
+  statsMap.clear();
+  statsSent.clear();
+  ownStats.reset();
+  statChanges.clear();
   if(!entityMap.empty())
     ++entityVersion;
   entityMap.clear();
@@ -489,6 +529,9 @@ void NetSession::forgetPlayer(PlayerId id) {
   states .erase(id);
   inventories.erase(id);
   latestInventory.erase(id);
+  statsMap.erase(id);
+  statsSent.erase(id);
+  std::erase_if(statChanges,[id](const PlayerStatChange& c){ return c.playerId==id; });
   std::erase_if(attacks,    [id](const PlayerAttack& a){ return a.playerId==id; });
   std::erase_if(itemEvents, [id](const PlayerItem&   e){ return e.playerId==id; });
   std::erase_if(mobEvents,  [id](const PlayerMob&    e){ return e.playerId==id; });
@@ -575,6 +618,15 @@ void NetSession::hostEvent(const NetTransport::Event& e) {
     onInventory(from, *inv, e.peer);
     return;
     }
+  if(auto c = std::get_if<PlayerStatChange>(&*msg)) {
+    // a player sends at most one change a frame, a flood beyond MaxPending is dropped
+    if(statChanges.size()>=MaxPending)
+      return;
+    PlayerStatChange m = *c;
+    m.playerId = from;
+    statChanges.push_back(m);
+    return;
+    }
   if(auto mob = std::get_if<PlayerMob>(&*msg)) {
     // a player acts only with its own character
     auto av = avatars.find(from);
@@ -613,6 +665,8 @@ void NetSession::onHello(NetTransport::PeerId peer, const Hello& hello) {
     }
   for(auto& [pid,inv]:latestInventory)
     send(peer, inv);
+  for(auto& [pid,stats]:statsMap)
+    send(peer, stats);
   if(worldTime)
     send(peer, WorldTime{*worldTime});
   for(auto& [eid,e]:entityMap)
@@ -713,6 +767,15 @@ void NetSession::clientEvent(const NetTransport::Event& e) {
   if(auto m = std::get_if<PlayerInventory>(&*msg)) {
     if(st==State::Online)
       onInventory(m->playerId, *m, hostPeer);
+    return;
+    }
+  if(auto m = std::get_if<PlayerStats>(&*msg)) {
+    if(st!=State::Online || players.count(m->playerId)==0)
+      return;
+    statsMap[m->playerId] = *m;
+    ++statsVer;
+    if(m->playerId==self)
+      ownStats = *m;
     return;
     }
   if(auto m = std::get_if<ItemTaken>(&*msg)) {

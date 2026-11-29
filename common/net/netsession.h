@@ -121,6 +121,31 @@ class NetSession final {
     // PlayerState::time), nothing when none; the older ones up to upTo are dropped with it.
     auto     takeInventory(PlayerId id, int64_t upTo) -> std::optional<PlayerInventory>;
 
+    // Stats of the players' characters (MP-29): hit points, mana, attributes, protection, weapon skills, level,
+    // experience. The host owns them: it computes them in its world, every player reports what its own world changed
+    // (an item's effect, a fall, the mana of a spell) and the host sends them back to everybody.
+    using PlayerStats      = NetProtocol::PlayerStats;
+    using PlayerStatChange = NetProtocol::PlayerStatChange;
+    // at most this often the host sends the stats of one player while they keep changing
+    static constexpr uint64_t StatsIntervalMs = 100;
+    // Host: the stats of the character of player s.playerId in its world, called every frame for every player, its
+    // own included. Sent to every client when they differ from the last ones sent for the player and StatsIntervalMs
+    // have passed since then; newcomers get the latest of every player right after Welcome. Ignored on a client and
+    // for players not in the session.
+    void     setStats(const PlayerStats& s);
+    // Latest stats of player id: on the host as set, on a client as received; nullptr when none.
+    auto     playerStats(PlayerId id) const -> const PlayerStats*;
+    // Grows with every PlayerStats a client receives. Stays 0 on the host.
+    uint64_t statsVersion() const { return statsVer; }
+    // Client: the newest stats of this player's own character received since the last call, nothing when none came.
+    auto     takeOwnStats() -> std::optional<PlayerStats>;
+    // Client: sends a change of the stats of this player's character to the host (playerId is filled in here); false
+    // when offline, and on the host.
+    bool     sendStatChange(const PlayerStatChange& c);
+    // Host: the changes the clients have sent since the last call, oldest first, with playerId of the sender (its
+    // entityId may name the character it had before a respawn).
+    auto     takeStatChanges() -> std::vector<PlayerStatChange>;
+
     // Time of day in the host's world (gtime::toInt()): the host owns the clock, the clients follow.
     // at most this often the host sends its time while the clock runs normally
     static constexpr uint64_t WorldTimeIntervalMs = 1000;
@@ -255,6 +280,12 @@ class NetSession final {
     std::map<PlayerId,PlayerInventory>               latestInventory;
     std::optional<PlayerInventory>                   inventorySent;
     uint64_t                                         inventorySentAt = 0;
+    // host: the latest stats set of every player and the last ones sent (with when); client: as received
+    std::map<PlayerId,PlayerStats>                   statsMap;
+    std::map<PlayerId,std::pair<PlayerStats,uint64_t>> statsSent;
+    std::optional<PlayerStats>                       ownStats;
+    uint64_t                                         statsVer = 0;
+    std::vector<PlayerStatChange>                    statChanges;
     std::map<uint32_t,Entity>                        entityMap;
     uint64_t                                         entityVersion = 0;
     std::map<uint32_t,MobState>                      mobMap;
