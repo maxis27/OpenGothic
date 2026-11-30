@@ -7,6 +7,7 @@
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "game/serialize.h"
+#include "gothic.h"
 
 using namespace Tempest;
 
@@ -150,7 +151,10 @@ bool AbstractTrigger::hasTicksEnabled() const {
 void AbstractTrigger::onIntersect(Npc& n) {
   if(vobType==zenkit::VirtualObjectType::zCMover || vobType==zenkit::VirtualObjectType::zCCSCamera)
     return;
-  if((n.isPlayer() ? !respondToPlayer : !respondToNpc) || !reactToOnTouch)
+  if(!isTouchable())
+    return;
+  // multiplayer host: the characters of the other players walk into the triggers of its world as players (MP-32)
+  if((n.isAnyPlayer() ? !respondToPlayer : !respondToNpc) || !reactToOnTouch)
     return;
   if(!isEnabled())
     return;
@@ -159,6 +163,12 @@ void AbstractTrigger::onIntersect(Npc& n) {
     TriggerEvent e(target,vobName,TriggerEvent::T_Touch);
     processEvent(e);
     }
+  }
+
+bool AbstractTrigger::isTouchable() const {
+  // multiplayer client: what walks into the triggers of the host's world, the client's own hero included (the host's
+  // copy of it), does it there; the client's world gets what follows (MoveTrigger::netSetState, the hit points)
+  return !Gothic::inst().isNetClient();
   }
 
 void AbstractTrigger::tick(uint64_t) {
@@ -215,7 +225,7 @@ const std::vector<Npc*>& AbstractTrigger::intersections() const {
   }
 
 void AbstractTrigger::Cb::onCollide(DynamicWorld::BulletBody& b) {
-  if(!tg->respondToObject || !tg->reactToOnTouch)
+  if(!tg->respondToObject || !tg->reactToOnTouch || !tg->isTouchable())
     return;
   if(b.isSpell())
     return;

@@ -234,6 +234,16 @@ uint32_t World::mobsiCount() const {
   return uint32_t(wobj.mobsiCount());
   }
 
+MoveTrigger* World::moverById(uint32_t id) {
+  if(id<wobj.moverCount())
+    return &wobj.mover(id);
+  return nullptr;
+  }
+
+uint32_t World::moverCount() const {
+  return uint32_t(wobj.moverCount());
+  }
+
 uint32_t World::itmId(const void *ptr) const {
   return wobj.itmId(ptr);
   }
@@ -1116,6 +1126,10 @@ void World::addDlgSound(std::string_view s, const Tempest::Vec3& pos, float rang
 
 void World::addTrigger(AbstractTrigger* trigger) {
   wobj.addTrigger(trigger);
+  }
+
+void World::addMover(MoveTrigger* mover) {
+  wobj.addMover(mover);
   }
 
 void World::addInteractive(Interactive* inter) {

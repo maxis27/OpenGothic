@@ -421,6 +421,30 @@ void NetSession::setMob(const MobState& m) {
     sendWorld(m.world, NetTransport::InvalidPeer, m);
   }
 
+void NetSession::setMover(const MoverState& m) {
+  if(!server)
+    return;
+  auto w = worlds.find(m.world);
+  if(w==worlds.end())
+    return;
+  auto it = w->second.movers.find(m.mover);
+  if(it!=w->second.movers.end() && it->second==m)
+    return;
+  w->second.movers[m.mover] = m;
+  if(st==State::Online)
+    sendWorld(m.world, NetTransport::InvalidPeer, m);
+  }
+
+auto NetSession::movers(WorldId w) const -> const std::map<uint32_t,MoverState>& {
+  static const std::map<uint32_t,MoverState> none;
+  auto it = worlds.find(w);
+  return it==worlds.end() ? none : it->second.movers;
+  }
+
+auto NetSession::takeMoverChanges() -> std::vector<MoverState> {
+  return std::exchange(moverChanges, {});
+  }
+
 auto NetSession::takeMobChanges() -> std::vector<MobState> {
   return std::exchange(mobChanges, {});
   }
@@ -647,12 +671,14 @@ void NetSession::clearWorld() {
       ++entityVersion;
     w.entities.clear();
     w.mobs.clear();
+    w.movers.clear();
     }
   npcSent.clear();
   npcStates.clear();
   mobChanges.clear();
   mobEvents.clear();
   mobAnswers.clear();
+  moverChanges.clear();
   notices.clear();
   }
 
@@ -826,6 +852,8 @@ void NetSession::onHello(NetTransport::PeerId peer, const Hello& hello) {
       send(peer, e);
     for(auto& [mob,m]:w->second.mobs)
       send(peer, m);
+    for(auto& [mover,m]:w->second.movers)
+      send(peer, m);
     }
   sendOthers(peer, PlayerJoined{id, hello.name});
 
@@ -888,10 +916,12 @@ void NetSession::clientEvent(const NetTransport::Event& e) {
         ++entityVersion;
       w->second.entities.clear();
       w->second.mobs.clear();
+      w->second.movers.clear();
       }
     npcStates.clear();
     mobChanges.clear();
     mobAnswers.clear();
+    moverChanges.clear();
     curWorld = m->world;
     auto& w  = worlds[curWorld];
     w.name    = m->name;
@@ -976,6 +1006,15 @@ void NetSession::clientEvent(const NetTransport::Event& e) {
     keep.trigger = MobTrigger::None;
     keep.by      = 0;
     worlds[curWorld].mobs[m->mob] = std::move(keep);
+    return;
+    }
+  if(auto m = std::get_if<MoverState>(&*msg)) {
+    if(st!=State::Online || m->world!=curWorld)
+      return;
+    moverChanges.push_back(*m);
+    if(moverChanges.size()>MaxPendingMobs)
+      moverChanges.erase(moverChanges.begin());
+    worlds[curWorld].movers[m->mover] = *m;
     return;
     }
   if(auto m = std::get_if<MobTaken>(&*msg)) {

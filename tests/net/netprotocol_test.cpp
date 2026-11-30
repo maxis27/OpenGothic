@@ -390,6 +390,25 @@ void testEncoding() {
   auto cutInv = encode(inv);
   check(!decode(cutInv.data(), cutInv.size()-1), "truncated PlayerInventory is refused");
 
+  // movers (MP-32)
+  MoverState gate{1, 42, MoverMotion::Open, 0, 0, 3, 250};
+  auto gm = roundTrip(gate, s);
+  check(gm!=nullptr && *gm==gate, "MoverState round trip");
+  MoverState loop{1, 7, MoverMotion::Loop, MoverState::Disabled, 2, NoMoverFrame, 0};
+  auto lm = roundTrip(loop, s);
+  check(lm!=nullptr && *lm==loop, "MoverState without target round trip");
+  auto refusedMover = [&](MoverState m, const char* what) {
+    auto b = encode(m);
+    check(!decode(b.data(), b.size()), what);
+    };
+  auto badMover = gate; badMover.world = NoWorld;           refusedMover(badMover, "MoverState without world is refused");
+  badMover = gate; badMover.motion = MoverMotion(6);         refusedMover(badMover, "MoverState with an unknown motion is refused");
+  badMover = gate; badMover.flags = 0x80;                    refusedMover(badMover, "MoverState with unknown flags is refused");
+  badMover = gate; badMover.frame = MaxMoverFrames;          refusedMover(badMover, "MoverState frame past MaxMoverFrames is refused");
+  badMover = gate; badMover.target = MaxMoverFrames;         refusedMover(badMover, "MoverState target past MaxMoverFrames is refused");
+  auto cutMover = encode(gate);
+  check(!decode(cutMover.data(), cutMover.size()-1), "truncated MoverState is refused");
+
   // mobs (MP-24)
   MobState door{1, 120, 1, MobState::Cracked, MobTrigger::Trigger, 3, {}};
   auto dm = roundTrip(door, s);

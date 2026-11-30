@@ -3,6 +3,7 @@
 #include <zenkit/vobs/Trigger.hh>
 
 #include "graphics/meshobjects.h"
+#include "net/netprotocol.h"
 #include "physics/physicmesh.h"
 #include "abstracttrigger.h"
 
@@ -19,6 +20,11 @@ class MoveTrigger : public AbstractTrigger {
 
     void tick(uint64_t dt) override;
 
+    // Multiplayer (MP-32): what the mover is doing, as MoverState has it (world and mover left out); and the host's
+    // state taken over by a client, live: as it happens in the host's world (with the sound of it), not caught up with
+    void netState(NetProtocol::MoverState& s) const;
+    void netSetState(const NetProtocol::MoverState& s, bool live);
+
   private:
     enum State : int32_t {
       Idle         = 0,
@@ -34,6 +40,7 @@ class MoveTrigger : public AbstractTrigger {
       };
 
     void     moveEvent() override;
+    bool     isNetDriven(const TriggerEvent& evt) const;
     void     preProcessTrigger(State prev = Idle);
     void     postProcessTrigger();
 

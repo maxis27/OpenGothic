@@ -12,7 +12,9 @@ ZoneTrigger::ZoneTrigger(Vob* parent, World &world, const zenkit::VTriggerChange
   }
 
 void ZoneTrigger::onIntersect(Npc &n) {
-  onTrigger(TriggerEvent());
+  if(isTouchable())
+    onTrigger(TriggerEvent());
+  // only the local hero: in multiplayer the other players' own worlds ask the host to go (MP-31, PlayerPortal)
   if(n.isPlayer())
     world.triggerChangeWorld(levelName, startVobName);
   }

@@ -51,6 +51,11 @@ class World;
 //    its mobs to the clients (a newcomer gets all of them), which follow it, except for the mob their hero is using at
 //    the moment. Only the first player to take an item out of a container gets it. The copies of a player's
 //    character play the animations of the mob its player uses;
+//  - the triggers are the host's too (MP-32): npcs and the characters of every player walk into the ones of its world (a
+//    pressure plate, a trap, a passage's other triggers), the other players' characters as players; the clients' worlds
+//    fire none by touch, their heroes get hurt by the host's traps through their hit points. Its movers (gates, lifts,
+//    drawbridges) follow: the host sends every one that starts, turns or stops (a newcomer gets all of them), and the
+//    clients' movers do what the host's do, moved by nothing of their own world but its start;
 //  - the host owns the stats of every player's character (MP-29): hit points, mana, attributes, protection, weapon
 //    skills, level, experience. Its copies of the other players' characters regenerate and die of what its scripts do
 //    to them (a swampdrone's explosion) like its npcs, with a Hit for the clients. A client's own world changes the

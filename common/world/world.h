@@ -30,6 +30,7 @@ class VisualFx;
 class GlobalEffects;
 class ParticleFx;
 class Interactive;
+class MoveTrigger;
 class VersionInfo;
 class GlobalFx;
 
@@ -56,6 +57,10 @@ class World final {
     uint32_t             mobsiId(const Interactive* ptr) const;
     Interactive*         mobsiById(uint32_t id);
     uint32_t             mobsiCount() const;
+
+    // the movers (gates, lifts, ...) in the order the world file placed them, the same in every world loaded from it
+    MoveTrigger*         moverById(uint32_t id);
+    uint32_t             moverCount() const;
 
     uint32_t             itmId(const void* ptr) const;
     Item*                itmById(uint32_t id);
@@ -284,6 +289,9 @@ class World final {
     // multiplayer client: the host's changes of the mobs the local hero was using when they came, by mob; applied once
     // it lets go of them
     auto                 netMobsDeferred() -> std::map<uint32_t,NetProtocol::MobState>& { return netMobWait; }
+    // Multiplayer: the movers of this world as NetWorldSync last saw them, one per mover (World::moverById) once filled
+    // (MP-32)
+    auto                 netMovers() -> std::vector<NetProtocol::MoverState>& { return netMoverCache; }
     // Multiplayer: what NetWorldSync keeps of this world from frame to frame (MP-38)
     auto                 netSync() -> NetWorldSync::State&;
     size_t               itemCount() const;
@@ -312,6 +320,7 @@ class World final {
     Sound                addLandHitEffect  (ItemMaterial src, zenkit::MaterialGroup reciver, const Tempest::Matrix4x4& pos);
 
     void                 addTrigger    (AbstractTrigger* trigger);
+    void                 addMover      (MoveTrigger* mover);
     void                 addInteractive(Interactive* inter);
     void                 addStartPoint (const Tempest::Vec3& pos, const Tempest::Vec3& dir, std::string_view name);
     void                 addFreePoint  (const Tempest::Vec3& pos, const Tempest::Vec3& dir, std::string_view name);
@@ -346,6 +355,7 @@ class World final {
     std::vector<NetProtocol::PlayerMob>   netMobEvents;
     std::vector<NetMob>                   netMobCache;
     std::map<uint32_t,NetProtocol::MobState> netMobWait;
+    std::vector<NetProtocol::MoverState>  netMoverCache;
     uint64_t                              netNpcsVer = uint64_t(-1);
     std::map<uint32_t,NetNpc>             netNpcMotion;
     std::unique_ptr<NetWorldSync::State>  netSyncState;
