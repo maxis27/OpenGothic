@@ -272,6 +272,7 @@ void write(Writer& w, const PlayerInventory& m) {
   w.u32(m.playerId);
   w.u32(m.entityId);
   w.u32(m.time);
+  w.u32(m.fixSeq);
   w.u16(uint16_t(count));
   for(size_t i=0; i<count; ++i) {
     auto& it = m.items[i];
@@ -282,13 +283,27 @@ void write(Writer& w, const PlayerInventory& m) {
     }
   }
 
-void writeMobItems(Writer& w, const std::vector<MobItem>& items) {
+void writeItemCounts(Writer& w, const std::vector<ItemCount>& items) {
   const size_t count = items.size()<MaxInventoryItems ? items.size() : MaxInventoryItems;
   w.u16(uint16_t(count));
   for(size_t i=0; i<count; ++i) {
     w.u32(items[i].instance);
     w.u32(items[i].count);
     }
+  }
+
+void write(Writer& w, const InventoryFix& m) {
+  w.u8 (uint8_t(MsgType::InventoryFix));
+  w.u32(m.seq);
+  writeItemCounts(w, m.items);
+  }
+
+void write(Writer& w, const LootTaken& m) {
+  w.u8 (uint8_t(MsgType::LootTaken));
+  w.u32(m.npc);
+  w.u32(m.instance);
+  w.u32(m.count);
+  w.u32(m.granted);
   }
 
 void write(Writer& w, const MobState& m) {
@@ -299,7 +314,7 @@ void write(Writer& w, const MobState& m) {
   w.u8 (m.flags);
   w.u8 (uint8_t(m.trigger));
   w.u32(m.by);
-  writeMobItems(w, m.items);
+  writeItemCounts(w, m.items);
   }
 
 void write(Writer& w, const MoverState& m) {
@@ -684,7 +699,7 @@ std::optional<Message> readPlayerItem(Reader& r) {
   PlayerItem m;
   uint8_t    move = 0;
   if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u32(m.time) ||
-     !r.u8(move) || move<uint8_t(ItemMove::Take) || move>uint8_t(ItemMove::Use) ||
+     !r.u8(move) || move<uint8_t(ItemMove::Take) || move>uint8_t(ItemMove::Loot) ||
      !r.u32(m.item) || !r.u32(m.instance) || m.instance==0 || !r.u32(m.count) ||
      !r.f32(m.x) || !r.f32(m.y) || !r.f32(m.z))
     return std::nullopt;
@@ -694,7 +709,7 @@ std::optional<Message> readPlayerItem(Reader& r) {
   if(!r.u8(m.flags) || (m.flags & ~PlayerItem::AllFlags)!=0 || !r.atEnd())
     return std::nullopt;
   m.move  = ItemMove(move);
-  if((m.move==ItemMove::Take)!=(m.item!=0))
+  if((m.move==ItemMove::Take || m.move==ItemMove::Loot)!=(m.item!=0))
     return std::nullopt;
   if(m.move==ItemMove::Use ? m.count!=1 : (m.count==0 || m.count>MaxItemCount))
     return std::nullopt;
@@ -715,7 +730,7 @@ std::optional<Message> readItemTaken(Reader& r) {
 std::optional<Message> readPlayerInventory(Reader& r) {
   PlayerInventory m;
   uint16_t        count = 0;
-  if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u32(m.time) ||
+  if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u32(m.time) || !r.u32(m.fixSeq) ||
      !r.u16(count) || count>MaxInventoryItems)
     return std::nullopt;
   m.items.resize(count);
@@ -753,22 +768,42 @@ bool readMobTrigger(Reader& r, MobTrigger& t) {
   return true;
   }
 
+// items with their counts, sorted by instance so that every instance comes once
+bool readItemCounts(Reader& r, std::vector<ItemCount>& items) {
+  uint16_t count = 0;
+  if(!r.u16(count) || count>MaxInventoryItems)
+    return false;
+  items.resize(count);
+  for(size_t i=0; i<items.size(); ++i) {
+    auto& it = items[i];
+    if(!r.u32(it.instance) || it.instance==0 || !r.u32(it.count) || it.count==0 || it.count>MaxInventoryCount)
+      return false;
+    if(i>0 && items[i-1].instance>=it.instance)
+      return false;
+    }
+  return true;
+  }
+
 std::optional<Message> readMobStateMsg(Reader& r) {
   MobState m;
-  uint16_t count = 0;
   if(!r.u16(m.world) || m.world==NoWorld ||
      !r.u32(m.mob) || !readMobState(r, m.state) || !r.u8(m.flags) || (m.flags & ~MobState::AllFlags)!=0 ||
-     !readMobTrigger(r, m.trigger) || !r.u32(m.by) || !r.u16(count) || count>MaxInventoryItems)
+     !readMobTrigger(r, m.trigger) || !r.u32(m.by) || !readItemCounts(r, m.items) || !r.atEnd())
     return std::nullopt;
-  m.items.resize(count);
-  for(size_t i=0; i<m.items.size(); ++i) {
-    auto& it = m.items[i];
-    if(!r.u32(it.instance) || it.instance==0 || !r.u32(it.count) || it.count==0 || it.count>MaxInventoryCount)
-      return std::nullopt;
-    if(i>0 && m.items[i-1].instance>=it.instance)
-      return std::nullopt; // sorted, so that every instance comes once
-    }
-  if(!r.atEnd())
+  return m;
+  }
+
+std::optional<Message> readInventoryFix(Reader& r) {
+  InventoryFix m;
+  if(!r.u32(m.seq) || m.seq==0 || !readItemCounts(r, m.items) || m.items.empty() || !r.atEnd())
+    return std::nullopt;
+  return m;
+  }
+
+std::optional<Message> readLootTaken(Reader& r) {
+  LootTaken m;
+  if(!r.u32(m.npc) || m.npc==0 || !r.u32(m.instance) || m.instance==0 || !r.u32(m.count) || m.count==0 ||
+     m.count>MaxItemCount || !r.u32(m.granted) || m.granted>m.count || !r.atEnd())
     return std::nullopt;
   return m;
   }
@@ -895,6 +930,8 @@ std::optional<Message> NetProtocol::decode(const uint8_t* data, size_t size) {
     case MsgType::AttributeChange: return readAttributeChange(r);
     case MsgType::NpcAttack:    return readNpcAttack(r);
     case MsgType::PlayerSummon: return readPlayerSummon(r);
+    case MsgType::InventoryFix: return readInventoryFix(r);
+    case MsgType::LootTaken:    return readLootTaken(r);
     }
   return std::nullopt;
   }

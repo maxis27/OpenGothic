@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <variant>
 #include <vector>
 
 #include "netprotocol.h"
@@ -159,6 +160,42 @@ class NetSession final {
     // The newest inventory of player id received with a time up to upTo (the sender's clock, like
     // PlayerState::time), nothing when none; the older ones up to upTo are dropped with it.
     auto     takeInventory(PlayerId id, int64_t upTo) -> std::optional<PlayerInventory>;
+
+    // The host checks the clients' inventories (MP-36): it keeps what each client's character has had in its last
+    // inventory taken, adds what the host has given it since (from the ground, a container, an npc) and takes away
+    // what it has given up (dropped, put into a container). A client's Drop and Put are kept back until the
+    // inventories received before them are checked, and pass only when the character has the items; a client's
+    // inventory reaches the others and takeInventory only checked, without what the character can't have.
+    using ItemCount    = NetProtocol::ItemCount;
+    using InventoryFix = NetProtocol::InventoryFix;
+    using LootTaken    = NetProtocol::LootTaken;
+    // client events kept back per player until checked; the oldest go
+    static constexpr size_t   MaxPendingChecks = 256;
+    // Host: the items the character of player pid has when the host's world creates it (its script's), what its
+    // first inventory is checked against. Ignored when the host has checked one of the player's already.
+    void     setFirstInventory(PlayerId pid, const std::vector<ItemCount>& items);
+    // Host: items a character drops without having them in its inventory (a burning torch it holds)
+    void     setHandItems(std::vector<uint32_t> instances);
+    // Host: player pid's character has got count items of instance from the host's world (Take, Put of a container,
+    // Loot): the next inventories may have that many more of them.
+    void     grantItems(PlayerId pid, uint32_t instance, uint32_t count);
+    // Host: checks the inventories, Drops and Puts the clients have sent, in the order they came. Called every frame
+    // after the takes are answered (grantItems): the Drops and Puts that pass come with the next takeItems and
+    // takePlayerMobs, the inventories go to the others.
+    // Returns what was refused: the items of an inventory the character can't have, and Drops and Puts of items it
+    // hasn't got.
+    struct Refused {
+      PlayerId  playerId = NoPlayer;
+      ItemCount item;
+      };
+    auto     checkInventories() -> std::vector<Refused>;
+    // Client: the host's fixes of the player's inventory received since the last call, oldest first. The player
+    // removes their items from its character before it sends its inventory again: that inventory tells the host so.
+    auto     takeInventoryFixes() -> std::vector<InventoryFix>;
+    // Host: the answer to a Loot of player pid. Ignored on a client and for players not in the session.
+    void     answerLoot(PlayerId pid, const LootTaken& answer);
+    // Client: the host's answers to this player's Loots since the last call, oldest first.
+    auto     takeLootAnswers() -> std::vector<LootTaken>;
 
     // Stats of the players' characters (MP-29): hit points, mana, attributes, protection, weapon skills, level,
     // experience. The host owns them: it computes them in its world, every player reports what its own world changed
@@ -346,6 +383,11 @@ class NetSession final {
     void     onAttack     (PlayerId from, NetProtocol::PlayerAttack a, NetTransport::PeerId peer);
     void     onItem       (PlayerId from, NetProtocol::PlayerItem e, NetTransport::PeerId peer);
     void     onInventory  (PlayerId from, NetProtocol::PlayerInventory inv, NetTransport::PeerId peer);
+    void     acceptInventory(PlayerId from, NetProtocol::PlayerInventory inv, NetTransport::PeerId peer);
+    void     relayItem    (PlayerId from, const NetProtocol::PlayerItem& e, NetTransport::PeerId peer);
+    void     checkPending (PlayerId pid, std::vector<Refused>& refused);
+    bool     spendItems   (PlayerId pid, uint32_t instance, uint32_t count);
+    auto     peerOf       (PlayerId pid) const -> NetTransport::PeerId;
     void     forgetPlayer (PlayerId id);
     void     clearWorld   ();
 
@@ -403,6 +445,24 @@ class NetSession final {
     std::map<PlayerId,PlayerInventory>               latestInventory;
     std::optional<PlayerInventory>                   inventorySent;
     uint64_t                                         inventorySentAt = 0;
+    // host: what each client's character may have (MP-36), and what the client has sent that waits for the check
+    struct Pending {
+      std::variant<PlayerInventory,PlayerItem,PlayerMob> msg;
+      NetTransport::PeerId                           peer = NetTransport::InvalidPeer;
+      };
+    struct InventoryCheck {
+      bool                                           known = false; // first inventory set
+      std::map<uint32_t,uint32_t>                    have;    // by instance, as last checked
+      std::map<uint32_t,uint64_t>                    granted; // given by the host since
+      uint32_t                                       fixSent = 0;
+      std::deque<Pending>                            pending;
+      };
+    std::map<PlayerId,InventoryCheck>                invChecks;
+    std::vector<uint32_t>                            handItems;
+    // client: the host's fixes not taken yet, and the last one taken (sent as PlayerInventory::fixSeq)
+    std::vector<InventoryFix>                        invFixes;
+    uint32_t                                         fixApplied = 0;
+    std::vector<LootTaken>                           lootAnswers;
     // host: the latest stats set of every player and the last ones sent (with when); client: as received
     std::map<PlayerId,PlayerStats>                   statsMap;
     std::map<PlayerId,std::pair<PlayerStats,uint64_t>> statsSent;

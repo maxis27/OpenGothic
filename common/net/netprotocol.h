@@ -20,7 +20,7 @@
 namespace NetProtocol {
 
   // bump on every incompatible change of any message
-  constexpr uint16_t Version = 24;
+  constexpr uint16_t Version = 25;
   // "OGMP", identifies OpenGothic multiplayer traffic
   constexpr uint32_t Magic   = 0x504D474F;
 
@@ -78,6 +78,8 @@ namespace NetProtocol {
     AttributeChange = 29,
     NpcAttack    = 30,
     PlayerSummon = 31,
+    InventoryFix = 32,
+    LootTaken    = 33,
     };
 
   enum class RejectReason : uint8_t {
@@ -326,6 +328,7 @@ namespace NetProtocol {
     Take = 1, // picks an item up from the ground
     Drop = 2, // drops an item from its inventory: puts it down, loses its weapon when felled, throws its torch away
     Use  = 3, // eats, drinks or reads an item from its inventory (an item with an animation of its own)
+    Loot = 4, // takes items from a felled or dead npc (MP-36): the server only, never relayed
     };
 
   // how many of one item a player can drop at once
@@ -339,7 +342,9 @@ namespace NetProtocol {
   //  - Drop has the server put the item down where the player dropped it, and spawn it for everyone (SpawnEntity);
   //  - Use changes nothing on the ground: the item's effect (its script) runs only for the player's own character,
   //    the copies play the animation; what the effect did to the character's stats reaches the server with
-  //    PlayerStatChange and everybody with PlayerStats (MP-29).
+  //    PlayerStatChange and everybody with PlayerStats (MP-29);
+  //  - Loot goes to the server only: the character has taken items from a felled or dead npc (item: the npc's entity
+  //    id), which the server answers with LootTaken (MP-36).
   struct PlayerItem {
     enum Flag : uint8_t {
       Animated = 1<<0, // Drop: the character plays the drop animation (not when a weapon falls from its hand)
@@ -349,9 +354,10 @@ namespace NetProtocol {
     uint32_t    entityId = 0;   // the character (PlayerSpawn::entityId)
     uint32_t    time     = 0;   // sender's session clock in ms, the clock of PlayerState::time
     ItemMove    move     = ItemMove::Take;
-    uint32_t    item     = 0;   // Take: entity id of the item on the ground (SpawnEntity), never 0; 0 otherwise
+    uint32_t    item     = 0;   // Take: entity id of the item on the ground (SpawnEntity), Loot: of the npc, never 0;
+                                // 0 otherwise
     uint32_t    instance = 0;   // script symbol of the item (C_ITEM), never 0
-    uint32_t    count    = 0;   // Take, Drop: how many, 1..MaxItemCount; Use: 1
+    uint32_t    count    = 0;   // Take, Drop, Loot: how many, 1..MaxItemCount; Use: 1
     float       x = 0, y = 0, z = 0; // Take: where the item lies; Drop: where it is dropped
     ItemAxes    axes     = IdentityAxes; // Drop: orientation of the dropped item
     uint8_t     flags    = 0;   // Flag
@@ -384,17 +390,52 @@ namespace NetProtocol {
     };
 
   // player -> server -> other players, reliable, whenever the player's character has other items than when last sent
-  // (and again for a new entityId): the whole inventory of the character (MP-23). Each player owns its own character's
+  // (and again for a new entityId): the whole inventory of the character (MP-23). Each player keeps its own character's
   // inventory; the others give their copy of the character these items (made by their own scripts from the instance),
   // equip what is equipped and drop the rest, when their playback of its states reaches time, so that items come and go
   // with the animations of PlayerItem and PlayerAttack. A newcomer gets the latest of every player right after Welcome.
+  // The server checks every one against the last one it took from the player (MP-36): an item may only come from the
+  // ground (ItemTaken), a container (MobTaken), an npc (LootTaken), or be in the character's first inventory; what
+  // else the player has more of is taken out of the inventory before the server keeps it and sends it on, and the
+  // player is told to remove it (InventoryFix).
   struct PlayerInventory {
     uint32_t    playerId = 0;
     uint32_t    entityId = 0;   // the character (PlayerSpawn::entityId)
     uint32_t    time     = 0;   // sender's session clock in ms, the clock of PlayerState::time
+    uint32_t    fixSeq   = 0;   // the last InventoryFix the player has applied, 0: none
     std::vector<InventoryItem> items; // at most MaxInventoryItems, every instance at most once, sorted by instance
 
     bool operator == (const PlayerInventory& o) const = default;
+    };
+
+  // one item and how many of it: in a container, or taken out of an inventory
+  struct ItemCount {
+    uint32_t    instance = 0;     // script symbol of the item (C_ITEM), never 0
+    uint32_t    count    = 0;     // how many, 1..MaxInventoryCount
+
+    bool operator == (const ItemCount& o) const = default;
+    };
+
+  // server -> player, reliable: the player's PlayerInventory had items it has not got from the server (MP-36). The
+  // player removes them from its character (as many as it still has) and sends seq as PlayerInventory::fixSeq from
+  // then on; until then the server takes the same items out of every inventory of the player without another fix.
+  struct InventoryFix {
+    uint32_t    seq      = 0;   // never 0, one more than the last fix sent to the player
+    std::vector<ItemCount> items; // 1..MaxInventoryItems of them, sorted by instance
+
+    bool operator == (const InventoryFix& o) const = default;
+    };
+
+  // server -> player, reliable: the answer to the player's Loot (MP-36): how many of the items the npc still had, or
+  // gives away at all (not to a living npc, not when too far away), are the player's now; the player gives the rest back
+  // (its character has taken them already)
+  struct LootTaken {
+    uint32_t    npc      = 0;   // entity id of the npc, never 0
+    uint32_t    instance = 0;   // never 0
+    uint32_t    count    = 0;   // asked for, 1..MaxItemCount
+    uint32_t    granted  = 0;   // 0..count
+
+    bool operator == (const LootTaken& o) const = default;
     };
 
   // Mobs (MP-24): the doors, chests, levers, benches, ... placed with the world. A mob is named by its place among the
@@ -411,12 +452,7 @@ namespace NetProtocol {
     };
 
   // one item in a container: all of its items of one instance
-  struct MobItem {
-    uint32_t    instance = 0;     // script symbol of the item (C_ITEM), never 0
-    uint32_t    count    = 0;     // how many, 1..MaxInventoryCount
-
-    bool operator == (const MobItem& o) const = default;
-    };
+  using MobItem = ItemCount;
 
   // server -> client, reliable: a mob of the server's world is in another state than the world file placed it in, or
   // has other contents (MP-24). The server owns the mobs: sent whenever one changes, and to a newcomer right after
@@ -667,7 +703,7 @@ namespace NetProtocol {
                                PlayerAttack,Hit,SpawnEntity,DespawnEntity,NpcStates,PlayerItem,ItemTaken,
                                PlayerInventory,MobState,PlayerMob,MobTaken,PlayerStats,PlayerStatChange,ScriptNotice,
                                WorldInfo,PlayerPortal,ChangeWorld,MoverState,MagicHit,AttributeChange,
-                               NpcAttack,PlayerSummon>;
+                               NpcAttack,PlayerSummon,InventoryFix,LootTaken>;
 
   std::vector<uint8_t> encode(const Message& msg);
   // Returns nothing for truncated, oversized or unknown packets.
