@@ -543,10 +543,10 @@ void checkInventories(NetSession& session, World& world) {
 
 // client: removes from the local hero what the host has found it can't have (MP-36): items its scripts have made, or
 // a modified game; or what another player or the host's scripts have taken from it, and adds what they gave (MP-43)
-void receiveInventoryFixes(NetSession& session, World& world) {
+void receiveInventoryChanges(NetSession& session, World& world) {
   auto& pl = *world.player();
-  for(auto& f:session.takeInventoryFixes()) {
-    for(auto& it:f.items) {
+  for(auto& f:session.takeInventoryChanges()) {
+    for(auto& it:f.removed) {
       const size_t n = std::min<size_t>(it.count, pl.inventory().itemCount(it.instance));
       if(n>0)
         pl.delItem(it.instance, uint32_t(n));
@@ -2017,7 +2017,7 @@ void NetWorldSync::tick(NetSession* session, World& world) {
     } else {
     sendStatChanges(*session, world); // first: what follows comes from the host
     tickClient(*session, world);
-    receiveInventoryFixes(*session, world); // before sendInventory: it tells the host they are applied
+    receiveInventoryChanges(*session, world); // before sendInventory: it tells the host they are applied
     receiveAnswers(*session, world);
     receiveLootAnswers(*session, world);
     receiveNpcs(*session, world);

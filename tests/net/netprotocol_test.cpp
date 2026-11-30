@@ -383,24 +383,24 @@ void testEncoding() {
     auto pkg = encode(bl);
     check(!decode(pkg.data(), pkg.size()), "LootTaken without npc, instance or count, or granting more, is refused");
     }
-  InventoryFix fix{3, {{0x100, 2}, {0x300, 1}}, {{0x200, 5}}};
+  InventoryChange fix{3, {{0x100, 2}, {0x300, 1}}, {{0x200, 5}}};
   auto fx = roundTrip(fix, s);
-  check(fx!=nullptr && *fx==fix, "InventoryFix round trip");
-  for(auto ok:{InventoryFix{3, {{0x100, 2}}, {}}, InventoryFix{3, {}, {{0x100, 2}}}}) {
+  check(fx!=nullptr && *fx==fix, "InventoryChange round trip");
+  for(auto ok:{InventoryChange{3, {{0x100, 2}}, {}}, InventoryChange{3, {}, {{0x100, 2}}}}) {
     auto ox = roundTrip(ok, s);
-    check(ox!=nullptr && *ox==ok, "InventoryFix that only removes or only adds round trip");
+    check(ox!=nullptr && *ox==ok, "InventoryChange that only removes or only adds round trip");
     }
-  for(auto bf:{InventoryFix{0, {{0x100, 2}}, {}}, InventoryFix{3, {}, {}}, InventoryFix{3, {{0x300, 2}, {0x100, 1}}, {}},
-               InventoryFix{3, {{0x100, 0}}, {}}, InventoryFix{3, {}, {{0x300, 2}, {0x100, 1}}},
-               InventoryFix{3, {}, {{0x100, 0}}}}) {
+  for(auto bf:{InventoryChange{0, {{0x100, 2}}, {}}, InventoryChange{3, {}, {}}, InventoryChange{3, {{0x300, 2}, {0x100, 1}}, {}},
+               InventoryChange{3, {{0x100, 0}}, {}}, InventoryChange{3, {}, {{0x300, 2}, {0x100, 1}}},
+               InventoryChange{3, {}, {{0x100, 0}}}}) {
     auto pkg = encode(bf);
-    check(!decode(pkg.data(), pkg.size()), "InventoryFix without seq or items, unsorted or of none is refused");
+    check(!decode(pkg.data(), pkg.size()), "InventoryChange without seq or items, unsorted or of none is refused");
     }
   auto cutTake = encode(take);
   check(!decode(cutTake.data(), cutTake.size()-1), "truncated PlayerItem is refused");
 
   PlayerInventory inv;
-  inv.playerId = 2; inv.entityId = 5; inv.time = 777; inv.fixSeq = 9;
+  inv.playerId = 2; inv.entityId = 5; inv.time = 777; inv.changeSeq = 9;
   inv.items = {{0x100, 1500, false, 0}, {0x200, 1, true, 0}, {0x300, 2, true, FirstSpellSlot+7}};
   auto iv = roundTrip(inv, s);
   check(iv!=nullptr && *iv==inv, "PlayerInventory round trip");

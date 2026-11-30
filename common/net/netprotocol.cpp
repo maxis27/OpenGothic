@@ -272,7 +272,7 @@ void write(Writer& w, const PlayerInventory& m) {
   w.u32(m.playerId);
   w.u32(m.entityId);
   w.u32(m.time);
-  w.u32(m.fixSeq);
+  w.u32(m.changeSeq);
   w.u16(uint16_t(count));
   for(size_t i=0; i<count; ++i) {
     auto& it = m.items[i];
@@ -292,10 +292,10 @@ void writeItemCounts(Writer& w, const std::vector<ItemCount>& items) {
     }
   }
 
-void write(Writer& w, const InventoryFix& m) {
-  w.u8 (uint8_t(MsgType::InventoryFix));
+void write(Writer& w, const InventoryChange& m) {
+  w.u8 (uint8_t(MsgType::InventoryChange));
   w.u32(m.seq);
-  writeItemCounts(w, m.items);
+  writeItemCounts(w, m.removed);
   writeItemCounts(w, m.added);
   }
 
@@ -731,7 +731,7 @@ std::optional<Message> readItemTaken(Reader& r) {
 std::optional<Message> readPlayerInventory(Reader& r) {
   PlayerInventory m;
   uint16_t        count = 0;
-  if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u32(m.time) || !r.u32(m.fixSeq) ||
+  if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u32(m.time) || !r.u32(m.changeSeq) ||
      !r.u16(count) || count>MaxInventoryItems)
     return std::nullopt;
   m.items.resize(count);
@@ -794,10 +794,10 @@ std::optional<Message> readMobStateMsg(Reader& r) {
   return m;
   }
 
-std::optional<Message> readInventoryFix(Reader& r) {
-  InventoryFix m;
-  if(!r.u32(m.seq) || m.seq==0 || !readItemCounts(r, m.items) || !readItemCounts(r, m.added) ||
-     (m.items.empty() && m.added.empty()) || !r.atEnd())
+std::optional<Message> readInventoryChange(Reader& r) {
+  InventoryChange m;
+  if(!r.u32(m.seq) || m.seq==0 || !readItemCounts(r, m.removed) || !readItemCounts(r, m.added) ||
+     (m.removed.empty() && m.added.empty()) || !r.atEnd())
     return std::nullopt;
   return m;
   }
@@ -932,7 +932,7 @@ std::optional<Message> NetProtocol::decode(const uint8_t* data, size_t size) {
     case MsgType::AttributeChange: return readAttributeChange(r);
     case MsgType::NpcAttack:    return readNpcAttack(r);
     case MsgType::PlayerSummon: return readPlayerSummon(r);
-    case MsgType::InventoryFix: return readInventoryFix(r);
+    case MsgType::InventoryChange: return readInventoryChange(r);
     case MsgType::LootTaken:    return readLootTaken(r);
     }
   return std::nullopt;

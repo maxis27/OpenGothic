@@ -167,7 +167,7 @@ class NetSession final {
     // inventories received before them are checked, and pass only when the character has the items; a client's
     // inventory reaches the others and takeInventory only checked, without what the character can't have.
     using ItemCount    = NetProtocol::ItemCount;
-    using InventoryFix = NetProtocol::InventoryFix;
+    using InventoryChange = NetProtocol::InventoryChange;
     using LootTaken    = NetProtocol::LootTaken;
     // client events kept back per player until checked; the oldest go
     static constexpr size_t   MaxPendingChecks = 256;
@@ -192,12 +192,12 @@ class NetSession final {
     // Host (MP-43): the host's world changes what player pid's character has: another player takes items from the
     // felled character, or the host's scripts take or give items. Of take, as many as the host knows the character has
     // leave what its inventories are checked against; give is added to it. The player is told to do the same
-    // (InventoryFix). Returns what is taken, sorted by instance. Ignored on a client and for players not in the session.
+    // (InventoryChange). Returns what is taken, sorted by instance. Ignored on a client and for players not in the session.
     auto     changePlayerItems(PlayerId pid, const std::vector<ItemCount>& take,
                                const std::vector<ItemCount>& give) -> std::vector<ItemCount>;
-    // Client: the host's fixes of the player's inventory received since the last call, oldest first. The player
+    // Client: the host's changes of the player's inventory received since the last call, oldest first. The player
     // removes their removed items from its character and adds the added ones before it sends its inventory again: that inventory tells the host so.
-    auto     takeInventoryFixes() -> std::vector<InventoryFix>;
+    auto     takeInventoryChanges() -> std::vector<InventoryChange>;
     // Host: the answer to a Loot of player pid. Ignored on a client and for players not in the session.
     void     answerLoot(PlayerId pid, const LootTaken& answer);
     // Client: the host's answers to this player's Loots since the last call, oldest first.
@@ -393,7 +393,7 @@ class NetSession final {
     void     relayItem    (PlayerId from, const NetProtocol::PlayerItem& e, NetTransport::PeerId peer);
     void     checkPending (PlayerId pid, std::vector<Refused>& refused);
     bool     spendItems   (PlayerId pid, uint32_t instance, uint32_t count);
-    void     sendFix      (PlayerId pid, InventoryFix fix);
+    void     sendChange   (PlayerId pid, InventoryChange change);
     auto     peerOf       (PlayerId pid) const -> NetTransport::PeerId;
     void     forgetPlayer (PlayerId id);
     void     clearWorld   ();
@@ -461,14 +461,14 @@ class NetSession final {
       bool                                           known = false; // first inventory set
       std::map<uint32_t,uint32_t>                    have;    // by instance, as last checked
       std::map<uint32_t,uint64_t>                    granted; // given by the host since
-      uint32_t                                       fixSent = 0;
+      uint32_t                                       changeSent = 0;
       std::deque<Pending>                            pending;
       };
     std::map<PlayerId,InventoryCheck>                invChecks;
     std::vector<uint32_t>                            handItems;
-    // client: the host's fixes not taken yet, and the last one taken (sent as PlayerInventory::fixSeq)
-    std::vector<InventoryFix>                        invFixes;
-    uint32_t                                         fixApplied = 0;
+    // client: the host's changes not taken yet, and the last one taken (sent as PlayerInventory::changeSeq)
+    std::vector<InventoryChange>                        invChanges;
+    uint32_t                                         changeApplied = 0;
     std::vector<LootTaken>                           lootAnswers;
     // host: the latest stats set of every player and the last ones sent (with when); client: as received
     std::map<PlayerId,PlayerStats>                   statsMap;

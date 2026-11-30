@@ -310,14 +310,14 @@ bool NetSession::sendInventory(const PlayerInventory& inv) {
   if(st!=State::Online || inv.entityId==0)
     return false;
   if(inventorySent && inventorySent->entityId==inv.entityId && inventorySent->items==inv.items &&
-     inventorySent->fixSeq==fixApplied)
+     inventorySent->changeSeq==changeApplied)
     return false;
   if(inventorySent && now-inventorySentAt<InventoryIntervalMs)
     return false;
   PlayerInventory msg = inv;
   msg.playerId    = self;
   msg.time        = uint32_t(now-startTime);
-  msg.fixSeq      = fixApplied;
+  msg.changeSeq      = changeApplied;
   inventorySent   = msg;
   inventorySentAt = now;
   if(server) {
@@ -460,26 +460,26 @@ auto NetSession::changePlayerItems(PlayerId pid, const std::vector<ItemCount>& t
     taken.push_back({instance, n});
     }
 
-  InventoryFix fix;
-  fix.items = taken;
+  InventoryChange change;
+  change.removed = taken;
   for(auto& [instance,count]:gv) {
     const uint32_t n = uint32_t(std::min<uint64_t>(count, MaxInventoryCount));
     grantItems(pid, instance, n);
-    fix.added.push_back({instance, n});
+    change.added.push_back({instance, n});
     }
-  if(!fix.items.empty() || !fix.added.empty())
-    sendFix(pid, std::move(fix));
+  if(!change.removed.empty() || !change.added.empty())
+    sendChange(pid, std::move(change));
   return taken;
   }
 
-void NetSession::sendFix(PlayerId pid, InventoryFix fix) {
-  // every fix gets a seq of its own: the inventories sent before the player applies it are cut without another one
+void NetSession::sendChange(PlayerId pid, InventoryChange change) {
+  // every change gets a seq of its own: the inventories sent before the player applies it are cut without another one
   auto& c = invChecks[pid];
-  if(++c.fixSent==0)
-    ++c.fixSent;
-  fix.seq = c.fixSent;
+  if(++c.changeSent==0)
+    ++c.changeSent;
+  change.seq = c.changeSent;
   if(auto peer = peerOf(pid); peer!=NetTransport::InvalidPeer)
-    send(peer, fix);
+    send(peer, change);
   }
 
 auto NetSession::peerOf(PlayerId pid) const -> NetTransport::PeerId {
@@ -549,17 +549,17 @@ void NetSession::checkPending(PlayerId pid, std::vector<Refused>& refused) {
     inv.items = std::move(items);
     for(auto& e:excess)
       refused.push_back({pid, e});
-    // a fix the player hasn't applied yet takes these away too
-    if(!excess.empty() && inv.fixSeq==c.fixSent)
-      sendFix(pid, InventoryFix{0, std::move(excess), {}});
+    // a change the player hasn't applied yet takes these away too
+    if(!excess.empty() && inv.changeSeq==c.changeSent)
+      sendChange(pid, InventoryChange{0, std::move(excess), {}});
     acceptInventory(pid, std::move(inv), p.peer);
     }
   }
 
-auto NetSession::takeInventoryFixes() -> std::vector<InventoryFix> {
-  auto ret = std::exchange(invFixes, {});
+auto NetSession::takeInventoryChanges() -> std::vector<InventoryChange> {
+  auto ret = std::exchange(invChanges, {});
   for(auto& f:ret)
-    fixApplied = f.seq;
+    changeApplied = f.seq;
   return ret;
   }
 
@@ -953,8 +953,8 @@ void NetSession::clearWorld() {
   latestInventory.clear();
   inventorySent.reset();
   invChecks.clear();
-  invFixes.clear();
-  fixApplied = 0;
+  invChanges.clear();
+  changeApplied = 0;
   lootAnswers.clear();
   statsMap.clear();
   statsSent.clear();
@@ -1328,9 +1328,9 @@ void NetSession::clientEvent(const NetTransport::Event& e) {
       lootAnswers.push_back(*m);
     return;
     }
-  if(auto m = std::get_if<InventoryFix>(&*msg)) {
-    if(st==State::Online && invFixes.size()<MaxPending)
-      invFixes.push_back(*m);
+  if(auto m = std::get_if<InventoryChange>(&*msg)) {
+    if(st==State::Online && invChanges.size()<MaxPending)
+      invChanges.push_back(*m);
     return;
     }
   if(auto m = std::get_if<MobState>(&*msg)) {

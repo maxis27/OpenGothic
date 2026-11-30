@@ -78,7 +78,7 @@ namespace NetProtocol {
     AttributeChange = 29,
     NpcAttack    = 30,
     PlayerSummon = 31,
-    InventoryFix = 32,
+    InventoryChange = 32,
     LootTaken    = 33,
     };
 
@@ -397,12 +397,12 @@ namespace NetProtocol {
   // The server checks every one against the last one it took from the player (MP-36): an item may only come from the
   // ground (ItemTaken), a container (MobTaken), an npc (LootTaken), or be in the character's first inventory; what
   // else the player has more of is taken out of the inventory before the server keeps it and sends it on, and the
-  // player is told to remove it (InventoryFix).
+  // player is told to remove it (InventoryChange).
   struct PlayerInventory {
     uint32_t    playerId = 0;
     uint32_t    entityId = 0;   // the character (PlayerSpawn::entityId)
     uint32_t    time     = 0;   // sender's session clock in ms, the clock of PlayerState::time
-    uint32_t    fixSeq   = 0;   // the last InventoryFix the player has applied, 0: none
+    uint32_t    changeSeq   = 0;   // the last InventoryChange the player has applied, 0: none
     std::vector<InventoryItem> items; // at most MaxInventoryItems, every instance at most once, sorted by instance
 
     bool operator == (const PlayerInventory& o) const = default;
@@ -419,20 +419,20 @@ namespace NetProtocol {
   // server -> player, reliable: the server changes what the player's character has (MP-36, MP-43). Items the player's
   // PlayerInventory had without getting them from the server, items another player has taken from the felled character,
   // or items the server's scripts have taken (removed) or given (added). The player removes the removed ones from its
-  // character (as many as it still has), adds the added ones, and sends seq as PlayerInventory::fixSeq from then on;
-  // until then the server takes the removed items out of every inventory of the player without another fix.
-  struct InventoryFix {
-    uint32_t    seq      = 0;   // never 0, one more than the last fix sent to the player
-    std::vector<ItemCount> items; // removed: 0..MaxInventoryItems of them, sorted by instance
-    std::vector<ItemCount> added; // added: likewise; items and added are not both empty
+  // character (as many as it still has), adds the added ones, and sends seq as PlayerInventory::changeSeq from then on;
+  // until then the server takes the removed items out of every inventory of the player without another change.
+  struct InventoryChange {
+    uint32_t    seq      = 0;   // never 0, one more than the last change sent to the player
+    std::vector<ItemCount> removed; // 0..MaxInventoryItems of them, sorted by instance
+    std::vector<ItemCount> added;   // likewise; removed and added are not both empty
 
-    bool operator == (const InventoryFix& o) const = default;
+    bool operator == (const InventoryChange& o) const = default;
     };
 
   // server -> player, reliable: the answer to the player's Loot (MP-36): how many of the items the npc still had, or
   // gives away at all (not to a living npc, not when too far away), are the player's now; the player gives the rest back
   // (its character has taken them already). Another player's felled character gives what the server knows it has; that
-  // player is told to remove them (InventoryFix, MP-43).
+  // player is told to remove them (InventoryChange, MP-43).
   struct LootTaken {
     uint32_t    npc      = 0;   // entity id of the npc or the other player's character, never 0
     uint32_t    instance = 0;   // never 0
@@ -707,7 +707,7 @@ namespace NetProtocol {
                                PlayerAttack,Hit,SpawnEntity,DespawnEntity,NpcStates,PlayerItem,ItemTaken,
                                PlayerInventory,MobState,PlayerMob,MobTaken,PlayerStats,PlayerStatChange,ScriptNotice,
                                WorldInfo,PlayerPortal,ChangeWorld,MoverState,MagicHit,AttributeChange,
-                               NpcAttack,PlayerSummon,InventoryFix,LootTaken>;
+                               NpcAttack,PlayerSummon,InventoryChange,LootTaken>;
 
   std::vector<uint8_t> encode(const Message& msg);
   // Returns nothing for truncated, oversized or unknown packets.
