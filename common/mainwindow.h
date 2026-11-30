@@ -40,6 +40,7 @@
 
 class MenuRoot;
 class GameSession;
+class McpGameTools;
 class Interactive;
 
 class MainWindow : public Tempest::Window {
@@ -179,4 +180,8 @@ class MainWindow : public Tempest::Window {
     Fps           fps;
     BenchmarkData benchmark;
     uint64_t      maxFpsInv = 0;
+
+    std::unique_ptr<McpGameTools> mcp;
+
+  friend class McpGameTools;
   };

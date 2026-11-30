@@ -98,7 +98,7 @@ if(WIN32)
 endif()
 
 if(WIN32)
-  target_link_libraries(${PROJECT_NAME} shlwapi DbgHelp)
+  target_link_libraries(${PROJECT_NAME} shlwapi DbgHelp ws2_32)
 elseif(ANDROID)
   target_link_libraries(${PROJECT_NAME} dl)
 elseif(UNIX)

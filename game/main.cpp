@@ -24,6 +24,7 @@
 #include "gothic.h"
 #include "build.h"
 #include "commandline.h"
+#include "mcp/mcpserver.h"
 
 #include <dmusic.h>
 
@@ -86,6 +87,7 @@ int main(int argc,const char** argv) {
     Tempest::Log::setOutputCallback([](Tempest::Log::Mode mode, const char* text) {
       logFile.write(text,std::strlen(text));
       logFile.write("\n",1);
+      McpServer::pushLog(text);
       if(mode==Tempest::Log::Error)
         logFile.flush();
       });
