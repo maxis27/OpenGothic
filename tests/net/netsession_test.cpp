@@ -107,6 +107,128 @@ NpcsGot pumpNpcs(Player& host, Player& diego, Player& milten, const std::vector<
   return got;
   }
 
+void settle(std::vector<Player*> all, int rounds) {
+  for(int i=0; i<rounds; ++i) {
+    for(auto p:all)
+      p->session->poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  }
+
+// the host checks diego's inventories against what it had and what the host has given it (MP-36); diego's character
+// (entity 15) has inv, which the host has taken
+void testInventoryChecks(Player& host, Player& diego, Player& milten, NetSession::PlayerInventory inv) {
+  using NetProtocol::ItemMove;
+  constexpr int64_t Always = std::numeric_limits<int64_t>::max();
+  const auto diegoId = diego.session->playerId();
+  const std::vector<Player*> all = {&host, &diego, &milten};
+  std::vector<NetSession::Refused>      refused;
+  std::vector<NetSession::InventoryFix> fixes;
+  std::optional<NetSession::PlayerInventory> hostInv, miltenInv;
+  auto collect = [&](bool takeFixes) {
+    for(auto& r:host.session->checkInventories())
+      refused.push_back(r);
+    if(auto i = host.session->takeInventory(diegoId, Always))   hostInv   = i;
+    if(auto i = milten.session->takeInventory(diegoId, Always)) miltenInv = i;
+    if(takeFixes)
+      for(auto& f:diego.session->takeInventoryFixes())
+        fixes.push_back(f);
+    };
+  // both have the one sent last
+  auto arrived = [&]{ return hostInv && miltenInv && miltenInv->time==hostInv->time; };
+  auto send = [&](const NetSession::PlayerInventory& i) {
+    settle(all, 60); // InventoryIntervalMs
+    hostInv.reset();
+    miltenInv.reset();
+    return diego.session->sendInventory(i);
+    };
+  while(milten.session->takeInventory(diegoId, Always)) {}
+
+  // more of an item than the character had: the others get as many as it had, the player a fix
+  auto cheat = inv;
+  cheat.items[0].count += 4;
+  check(send(cheat), "client sends an inventory with items from nowhere");
+  bool ok = runUntil(all, [&]{ collect(false); return arrived(); });
+  check(ok && hostInv->items==inv.items && *miltenInv==*hostInv,
+        "the host takes the items from nowhere out of the inventory before it keeps it and sends it on");
+  check(refused.size()==1 && refused[0].playerId==diegoId && refused[0].item==NetSession::ItemCount{inv.items[0].instance, 4},
+        "the host reports what it has taken out");
+  // the player hasn't applied the fix yet: another inventory with them gets no second fix
+  settle(all, 20);
+  cheat.items.pop_back();
+  check(send(cheat), "client sends another inventory before it applies the fix");
+  ok = runUntil(all, [&]{ collect(false); return arrived(); });
+  check(ok && hostInv->items.size()==2 && hostInv->items[0]==inv.items[0], "the next one is cut down too");
+  settle(all, 20);
+  collect(true);
+  check(fixes.size()==1 && fixes[0].seq==1 && fixes[0].items==std::vector<NetSession::ItemCount>{{inv.items[0].instance, 4}},
+        "the player gets one fix, with what it can't have");
+  // with the fix applied, nothing more is taken out
+  refused.clear();
+  auto fixed = inv;
+  fixed.items.pop_back();
+  check(send(fixed), "client sends its fixed inventory");
+  ok = runUntil(all, [&]{ collect(true); return arrived(); });
+  check(ok && hostInv->items==fixed.items && hostInv->fixSeq==1 && refused.empty() && fixes.size()==1,
+        "a fixed inventory is kept as it is");
+
+  // what the host gives may come, once
+  host.session->grantItems(diegoId, 900, 2);
+  auto given = fixed;
+  given.items.push_back({900, 2, false, 0});
+  check(send(given), "client sends an inventory with what the host gave");
+  ok = runUntil(all, [&]{ collect(true); return arrived(); });
+  check(ok && hostInv->items==given.items && refused.empty(), "what the host gave is kept");
+  given.items.back().count = 3;
+  check(send(given), "client sends an inventory with one more than the host gave");
+  ok = runUntil(all, [&]{ collect(true); return arrived() && fixes.size()>=2; });
+  check(ok && hostInv->items.back().count==2 && fixes.size()==2 && fixes[1].seq==2 &&
+        fixes[1].items==std::vector<NetSession::ItemCount>{{900, 1}}, "one more than given is taken out again");
+  given.items.back().count = 2;
+  check(send(given), "client sends its fixed inventory again");
+  ok = runUntil(all, [&]{ collect(true); return arrived(); });
+
+  // drops and puts pass only with what the character has; a loot goes to the host alone
+  std::vector<NetSession::PlayerItem> hostItm, miltenItm;
+  std::vector<NetSession::PlayerMob>  hostMobs;
+  refused.clear();
+  NetSession::PlayerItem drop;
+  drop.entityId = 15; drop.move = ItemMove::Drop; drop.instance = 901; drop.count = 1;
+  diego.session->sendItem(drop);
+  drop.instance = 900;
+  diego.session->sendItem(drop);
+  NetSession::PlayerMob put{0, 15, host.session->worldId(), 51, NetProtocol::MobMove::Put, NetProtocol::NoMobState, 0,
+                            NetProtocol::MobTrigger::None, 900, 2};
+  diego.session->sendMob(put); // one of the two is dropped already
+  put.count = 1;
+  diego.session->sendMob(put);
+  NetSession::PlayerItem loot;
+  loot.entityId = 15; loot.move = ItemMove::Loot; loot.item = 30; loot.instance = 902; loot.count = 3;
+  diego.session->sendItem(loot);
+  auto collectItems = [&]{
+    collect(true);
+    for(auto& e:host.session->takeItems())       hostItm.push_back(e);
+    for(auto& e:milten.session->takeItems())     miltenItm.push_back(e);
+    for(auto& m:host.session->takePlayerMobs())  hostMobs.push_back(m);
+    };
+  ok = runUntil(all, [&]{ collectItems(); return hostItm.size()>=2 && !miltenItm.empty() && !hostMobs.empty(); });
+  settle(all, 30);
+  collectItems();
+  check(ok && hostItm.size()==2 && hostItm[0].move==ItemMove::Loot && hostItm[1].move==ItemMove::Drop &&
+        hostItm[1].instance==900, "the host gets the loot at once, a drop once it is checked");
+  check(miltenItm.size()==1 && miltenItm[0].instance==900, "the others get the drop that passed, not the loot");
+  check(hostMobs.size()==1 && hostMobs[0].count==1, "a put of more than the character has is refused");
+  check(refused.size()==2 && refused[0].item.instance==901 && refused[1].item.count==2, "the refused ones are reported");
+  host.session->answerLoot(diegoId, {30, 902, 3, 1});
+  std::vector<NetSession::LootTaken> lootAns;
+  ok = runUntil(all, [&]{
+    for(auto& a:diego.session->takeLootAnswers()) lootAns.push_back(a);
+    return !lootAns.empty();
+    });
+  check(ok && lootAns[0]==NetSession::LootTaken{30, 902, 3, 1} && milten.session->takeLootAnswers().empty(),
+        "the answer to a loot reaches only its player");
+  }
+
 // diego's character is at 110,200,300 (its last state), milten's at 7,8,9 (spawned there, no state)
 void testNpcStates(Player& host, Player& diego, Player& milten) {
   check(!diego.session->npcStatesDue(1), "clients send no npc states");
@@ -425,6 +547,8 @@ void testSession(uint16_t port) {
   dinv.playerId = 77; // ignored, the sender's id goes out
   dinv.entityId = 15;
   dinv.items    = {{500, 3, false, 0}, {600, 1, true, 0}, {700, 1, true, NetProtocol::FirstSpellSlot+1}};
+  // what the host's world gives the client's character (MP-36): what its inventories are checked against
+  host.session->setFirstInventory(diegoId, {{500, 3}, {600, 1}, {700, 1}});
   check(diego.session->sendInventory(dinv), "client sends its inventory");
   check(!diego.session->sendInventory(dinv), "an unchanged inventory is not sent again");
   NetSession::PlayerInventory hinv;
@@ -433,6 +557,7 @@ void testSession(uint16_t port) {
   check(host.session->sendInventory(hinv), "host sends its inventory");
   std::optional<NetSession::PlayerInventory> hostInv, miltenInv, diegoHostInv, miltenHostInv;
   auto collectInventories = [&]{
+    host.session->checkInventories();
     if(auto i = host.session->takeInventory(diegoId, Always))                  hostInv       = i;
     if(auto i = milten.session->takeInventory(diegoId, Always))                miltenInv     = i;
     if(auto i = diego.session->takeInventory(NetSession::HostPlayer, Always))  diegoHostInv  = i;
@@ -484,11 +609,13 @@ void testSession(uint16_t port) {
       p->session->poll();
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
+  host.session->checkInventories();
   const int64_t before = int64_t(hostInv->time); // the time of the one taken last, earlier than the new one's
   check(!host.session->takeInventory(diegoId, before), "an inventory waits for the playback to reach its time");
   auto newest = host.session->takeInventory(diegoId, Always);
   check(newest && newest->items[0].count==1 && !host.session->takeInventory(diegoId, Always),
         "the waiting inventory is taken once the playback reaches it");
+  testInventoryChecks(host, diego, milten, dinv);
 
   // stats (MP-29): host -> clients, changes client -> host only
   {

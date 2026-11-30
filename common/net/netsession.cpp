@@ -287,23 +287,37 @@ void NetSession::onItem(PlayerId from, PlayerItem e, NetTransport::PeerId peer) 
       return;
     }
   e.playerId = from;
+  if(server && e.move==ItemMove::Drop) {
+    // only once the character is known to have it (MP-36)
+    auto& c = invChecks[from];
+    if(c.pending.size()>=MaxPendingChecks)
+      c.pending.pop_front();
+    c.pending.push_back({e, peer});
+    return;
+    }
+  relayItem(from, e, peer);
+  }
+
+void NetSession::relayItem(PlayerId from, const PlayerItem& e, NetTransport::PeerId peer) {
   if(itemEvents.size()<MaxPending)
     itemEvents.push_back(e);
-  if(server)
-    sendWorld(playerWorld(from), peer, e);
+  if(server && e.move!=ItemMove::Loot)
+    sendWorld(playerWorld(from), peer, e); // a Loot is for the host alone
   }
 
 bool NetSession::sendInventory(const PlayerInventory& inv) {
   const uint64_t now = nowMs();
   if(st!=State::Online || inv.entityId==0)
     return false;
-  if(inventorySent && inventorySent->entityId==inv.entityId && inventorySent->items==inv.items)
+  if(inventorySent && inventorySent->entityId==inv.entityId && inventorySent->items==inv.items &&
+     inventorySent->fixSeq==fixApplied)
     return false;
   if(inventorySent && now-inventorySentAt<InventoryIntervalMs)
     return false;
   PlayerInventory msg = inv;
   msg.playerId    = self;
   msg.time        = uint32_t(now-startTime);
+  msg.fixSeq      = fixApplied;
   inventorySent   = msg;
   inventorySentAt = now;
   if(server) {
@@ -338,6 +352,18 @@ void NetSession::onInventory(PlayerId from, PlayerInventory inv, NetTransport::P
       return;
     }
   inv.playerId = from;
+  if(server) {
+    // checked first (MP-36)
+    auto& c = invChecks[from];
+    if(c.pending.size()>=MaxPendingChecks)
+      c.pending.pop_front();
+    c.pending.push_back({std::move(inv), peer});
+    return;
+    }
+  acceptInventory(from, std::move(inv), peer);
+  }
+
+void NetSession::acceptInventory(PlayerId from, PlayerInventory inv, NetTransport::PeerId peer) {
   if(server)
     latestInventory[from] = inv;
   auto& q = inventories[from];
@@ -346,6 +372,151 @@ void NetSession::onInventory(PlayerId from, PlayerInventory inv, NetTransport::P
   q.push_back(inv);
   if(server)
     sendOthers(peer, inv);
+  }
+
+void NetSession::setFirstInventory(PlayerId pid, const std::vector<ItemCount>& items) {
+  if(!server || pid==self || players.count(pid)==0)
+    return;
+  auto& c = invChecks[pid];
+  if(c.known)
+    return;
+  c.known = true;
+  c.have.clear();
+  for(auto& it:items)
+    if(it.count>0)
+      c.have[it.instance] = std::min(c.have[it.instance]+it.count, MaxInventoryCount);
+  }
+
+void NetSession::setHandItems(std::vector<uint32_t> instances) {
+  handItems = std::move(instances);
+  }
+
+void NetSession::grantItems(PlayerId pid, uint32_t instance, uint32_t count) {
+  if(!server || pid==self || count==0 || players.count(pid)==0)
+    return;
+  auto& g = invChecks[pid].granted[instance];
+  g = std::min<uint64_t>(g+count, MaxInventoryCount);
+  }
+
+bool NetSession::spendItems(PlayerId pid, uint32_t instance, uint32_t count) {
+  if(std::find(handItems.begin(), handItems.end(), instance)!=handItems.end())
+    return true;
+  auto& c = invChecks[pid];
+  auto  h = c.have.find(instance);
+  auto  g = c.granted.find(instance);
+  const uint64_t have    = h==c.have.end()    ? 0 : h->second;
+  const uint64_t granted = g==c.granted.end() ? 0 : g->second;
+  if(have+granted<count)
+    return false;
+  // what came last goes first: the inventory that has it may still be on its way
+  const uint64_t fromGranted = std::min<uint64_t>(granted, count);
+  if(fromGranted>0) {
+    g->second -= fromGranted;
+    if(g->second==0)
+      c.granted.erase(g);
+    }
+  if(count>fromGranted) {
+    h->second -= uint32_t(count-fromGranted);
+    if(h->second==0)
+      c.have.erase(h);
+    }
+  return true;
+  }
+
+auto NetSession::peerOf(PlayerId pid) const -> NetTransport::PeerId {
+  for(auto& [peer,id]:peers)
+    if(id==pid && pid!=NoPlayer)
+      return peer;
+  return NetTransport::InvalidPeer;
+  }
+
+auto NetSession::checkInventories() -> std::vector<Refused> {
+  std::vector<Refused> refused;
+  if(!server)
+    return refused;
+  std::erase_if(invChecks, [this](auto& c){ return players.count(c.first)==0; });
+  for(auto& [pid,c]:invChecks)
+    checkPending(pid, refused);
+  return refused;
+  }
+
+void NetSession::checkPending(PlayerId pid, std::vector<Refused>& refused) {
+  auto& c = invChecks[pid];
+  if(!c.known)
+    return; // its character isn't in the host's world yet: nothing to check against
+  for(auto& p:std::exchange(c.pending, {})) {
+    if(auto e = std::get_if<PlayerItem>(&p.msg)) {
+      if(spendItems(pid, e->instance, e->count))
+        relayItem(pid, *e, p.peer); else
+        refused.push_back({pid, {e->instance, e->count}});
+      continue;
+      }
+    if(auto e = std::get_if<PlayerMob>(&p.msg)) {
+      if(!spendItems(pid, e->instance, e->count)) {
+        refused.push_back({pid, {e->instance, e->count}});
+        continue;
+        }
+      if(mobEvents.size()<MaxPending)
+        mobEvents.push_back(*e);
+      continue;
+      }
+
+    // as many of every item as the character had, and as it has been given since; the rest it can't have
+    auto& inv = std::get<PlayerInventory>(p.msg);
+    std::map<uint32_t,uint32_t> have;
+    std::vector<ItemCount>      excess;
+    std::vector<InventoryItem>  items;
+    for(auto& it:inv.items) {
+      auto h = c.have.find(it.instance);
+      auto g = c.granted.find(it.instance);
+      const uint64_t had     = h==c.have.end()    ? 0 : h->second;
+      const uint64_t granted = g==c.granted.end() ? 0 : g->second;
+      const uint32_t n       = uint32_t(std::min<uint64_t>(it.count, had+granted));
+      if(n>had) {
+        g->second -= (n-had);
+        if(g->second==0)
+          c.granted.erase(g);
+        }
+      if(n<it.count)
+        excess.push_back({it.instance, it.count-n});
+      if(n==0)
+        continue;
+      InventoryItem keep = it;
+      keep.count = n;
+      items.push_back(keep);
+      have[it.instance] = n;
+      }
+    c.have    = std::move(have);
+    inv.items = std::move(items);
+    for(auto& e:excess)
+      refused.push_back({pid, e});
+    // a fix the player hasn't applied yet takes these away too
+    if(!excess.empty() && inv.fixSeq==c.fixSent) {
+      if(++c.fixSent==0)
+        ++c.fixSent;
+      if(auto peer = peerOf(pid); peer!=NetTransport::InvalidPeer)
+        send(peer, InventoryFix{c.fixSent, std::move(excess)});
+      }
+    acceptInventory(pid, std::move(inv), p.peer);
+    }
+  }
+
+auto NetSession::takeInventoryFixes() -> std::vector<InventoryFix> {
+  auto ret = std::exchange(invFixes, {});
+  for(auto& f:ret)
+    fixApplied = f.seq;
+  return ret;
+  }
+
+void NetSession::answerLoot(PlayerId pid, const LootTaken& answer) {
+  if(!server || answer.npc==0)
+    return;
+  if(auto peer = peerOf(pid); peer!=NetTransport::InvalidPeer)
+    send(peer, answer);
+  }
+
+auto NetSession::takeLootAnswers() -> std::vector<LootTaken> {
+  return std::exchange(lootAnswers, {});
   }
 
 void NetSession::setStats(const PlayerStats& s) {
@@ -726,6 +897,10 @@ void NetSession::clearWorld() {
   inventories.clear();
   latestInventory.clear();
   inventorySent.reset();
+  invChecks.clear();
+  invFixes.clear();
+  fixApplied = 0;
+  lootAnswers.clear();
   statsMap.clear();
   statsSent.clear();
   ownStats.reset();
@@ -759,6 +934,7 @@ void NetSession::forgetPlayer(PlayerId id) {
   states .erase(id);
   inventories.erase(id);
   latestInventory.erase(id);
+  invChecks.erase(id);
   statsMap.erase(id);
   statsSent.erase(id);
   std::erase_if(statChanges,[id](const PlayerStatChange& c){ return c.playerId==id; });
@@ -899,6 +1075,14 @@ void NetSession::hostEvent(const NetTransport::Event& e) {
       return; // a mob of a world its character is not in (any more)
     PlayerMob m = *mob;
     m.playerId  = from;
+    if(m.move==MobMove::Put) {
+      // only once the character is known to have them (MP-36)
+      auto& c = invChecks[from];
+      if(c.pending.size()>=MaxPendingChecks)
+        c.pending.pop_front();
+      c.pending.push_back({m, e.peer});
+      return;
+      }
     mobEvents.push_back(m);
     return;
     }
@@ -1082,6 +1266,16 @@ void NetSession::clientEvent(const NetTransport::Event& e) {
   if(auto m = std::get_if<ItemTaken>(&*msg)) {
     if(st==State::Online && answers.size()<MaxPending)
       answers.push_back(*m);
+    return;
+    }
+  if(auto m = std::get_if<LootTaken>(&*msg)) {
+    if(st==State::Online && lootAnswers.size()<MaxPending)
+      lootAnswers.push_back(*m);
+    return;
+    }
+  if(auto m = std::get_if<InventoryFix>(&*msg)) {
+    if(st==State::Online && invFixes.size()<MaxPending)
+      invFixes.push_back(*m);
     return;
     }
   if(auto m = std::get_if<MobState>(&*msg)) {

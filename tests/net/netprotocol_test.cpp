@@ -368,12 +368,34 @@ void testEncoding() {
   bad = take; bad.flags = PlayerItem::Animated; refused(bad, "PlayerItem Take with a Drop flag is refused");
   bad = drop; bad.flags = 1<<1;          refused(bad, "PlayerItem with unknown flags is refused");
   bad = drop; bad.axes[0] = std::nanf(""); refused(bad, "PlayerItem with NaN axes is refused");
-  bad = use;  bad.move = ItemMove(4);    refused(bad, "PlayerItem with unknown move is refused");
+  bad = use;  bad.move = ItemMove(5);    refused(bad, "PlayerItem with unknown move is refused");
+  PlayerItem loot;
+  loot.entityId = 5; loot.move = ItemMove::Loot; loot.item = 23; loot.instance = 0x77a; loot.count = 4;
+  auto lt = roundTrip(loot, s);
+  check(lt!=nullptr && lt->move==ItemMove::Loot && lt->item==23 && lt->count==4, "PlayerItem Loot round trip");
+  bad = loot; bad.item = 0;              refused(bad, "PlayerItem Loot without npc is refused");
+  bad = loot; bad.count = 0;             refused(bad, "PlayerItem Loot of nothing is refused");
+
+  auto lta = roundTrip(LootTaken{23, 0x77a, 4, 3}, s);
+  check(lta!=nullptr && *lta==LootTaken{23, 0x77a, 4, 3}, "LootTaken round trip");
+  for(auto bl:{LootTaken{0, 0x77a, 4, 3}, LootTaken{23, 0, 4, 3}, LootTaken{23, 0x77a, 0, 0}, LootTaken{23, 0x77a, 4, 5},
+               LootTaken{23, 0x77a, MaxItemCount+1, 0}}) {
+    auto pkg = encode(bl);
+    check(!decode(pkg.data(), pkg.size()), "LootTaken without npc, instance or count, or granting more, is refused");
+    }
+  InventoryFix fix{3, {{0x100, 2}, {0x300, 1}}};
+  auto fx = roundTrip(fix, s);
+  check(fx!=nullptr && *fx==fix, "InventoryFix round trip");
+  for(auto bf:{InventoryFix{0, {{0x100, 2}}}, InventoryFix{3, {}}, InventoryFix{3, {{0x300, 2}, {0x100, 1}}},
+               InventoryFix{3, {{0x100, 0}}}}) {
+    auto pkg = encode(bf);
+    check(!decode(pkg.data(), pkg.size()), "InventoryFix without seq or items, unsorted or of none is refused");
+    }
   auto cutTake = encode(take);
   check(!decode(cutTake.data(), cutTake.size()-1), "truncated PlayerItem is refused");
 
   PlayerInventory inv;
-  inv.playerId = 2; inv.entityId = 5; inv.time = 777;
+  inv.playerId = 2; inv.entityId = 5; inv.time = 777; inv.fixSeq = 9;
   inv.items = {{0x100, 1500, false, 0}, {0x200, 1, true, 0}, {0x300, 2, true, FirstSpellSlot+7}};
   auto iv = roundTrip(inv, s);
   check(iv!=nullptr && *iv==inv, "PlayerInventory round trip");

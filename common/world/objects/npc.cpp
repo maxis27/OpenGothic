@@ -3811,7 +3811,20 @@ void Npc::addItem(size_t id, Interactive &chest, size_t count) {
   }
 
 void Npc::addItem(size_t id, Npc &from, size_t count) {
+  const size_t before = invent.itemCount(id);
   Inventory::transfer(invent,from.invent,&from,id,count,owner);
+  const size_t taken = invent.itemCount(id)-std::min(before,invent.itemCount(id));
+  // the host owns what npcs have (MP-36): what the local hero of a client takes from one is sent to it
+  if(!isPlayer() || taken==0 || !Gothic::inst().isNetClient())
+    return;
+  if(auto nid = owner.netEntities().id(from)) {
+    NetProtocol::PlayerItem e;
+    e.move     = NetProtocol::ItemMove::Loot;
+    e.item     = nid.value;
+    e.instance = uint32_t(id);
+    e.count    = uint32_t(std::min<size_t>(taken, NetProtocol::MaxItemCount));
+    owner.addNetItemEvent(e);
+    }
   }
 
 void Npc::moveItem(size_t id, Interactive &to, size_t count) {
