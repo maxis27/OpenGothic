@@ -448,6 +448,11 @@ class Npc final {
     void      takeDamage(Npc& other, const Bullet* b, const VisualFx* vfx, int32_t splId);
     // multiplayer client: a hit the host has dealt to this character, see NetWorldSync
     void      takeNetHit(Npc* other, const NetProtocol::Hit& hit);
+    // multiplayer client: a spell has reached this character, the local hero, in the host's world (MP-33): its
+    // perception of magic runs here, as it would have where the spell hit (other: the caster, if known)
+    void      takeNetMagic(Npc* other, int32_t splId);
+    // the character is in a state of the scripts (for a player's character a magic state: frozen, asleep, ...)
+    bool      hasAiState() const { return aiState.funcIni.isValid(); }
     // multiplayer: the character is down as its player or the host says (MP-16); a dead one stays dead
     void      netDown(bool death, Npc* other = nullptr);
     // multiplayer: an unconscious character of another player gets up, as its player's did
@@ -596,6 +601,9 @@ class Npc final {
     bool      isNetHit(const Npc& other);
     // multiplayer host: a hit on this character, for the clients (World::addNetHit); other: the attacker, if any
     void      reportNetHit(Npc* other, int32_t hpBefore, uint8_t flags, int32_t splId = -1);
+    // multiplayer host: a spell (lastHitSpell) of other has reached this character of another player, whose own world
+    // runs the perception of magic (World::addNetMagic, MP-33)
+    void      reportNetMagic(Npc& other);
 
     void      dropTorch(bool burnout = false);
 

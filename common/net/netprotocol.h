@@ -20,7 +20,7 @@
 namespace NetProtocol {
 
   // bump on every incompatible change of any message
-  constexpr uint16_t Version = 21;
+  constexpr uint16_t Version = 22;
   // "OGMP", identifies OpenGothic multiplayer traffic
   constexpr uint32_t Magic   = 0x504D474F;
 
@@ -74,6 +74,8 @@ namespace NetProtocol {
     PlayerPortal = 25,
     ChangeWorld  = 26,
     MoverState   = 27,
+    MagicHit     = 28,
+    AttributeChange = 29,
     };
 
   enum class RejectReason : uint8_t {
@@ -583,10 +585,42 @@ namespace NetProtocol {
     bool operator == (const MoverState& o) const = default;
     };
 
+  // server -> player, reliable: a spell has reached the player's character in the server's world (MP-33): a freeze,
+  // sleep, whirlwind, ... The server's copy of the character runs no scripts, so the player's own world does what the
+  // victim of the spell does there: it runs the character's perception of magic (PERC_ASSESSMAGIC) with attacker as
+  // the caster, and the script puts the character into its magic state (ZS_MagicFreeze, ...). Sent as the spell
+  // reaches the character, whether it is a projectile or a spell cast straight at it. The other players see the
+  // state's animations with PlayerState (anims).
+  struct MagicHit {
+    uint32_t    attacker = 0;   // entity id of the caster, 0: none or unknown to the network
+    uint32_t    target   = 0;   // entity id of the player's character, never 0
+    int32_t     spell    = 0;   // spell id (C_ITEM::spell), >= 0
+
+    bool operator == (const MagicHit& o) const = default;
+    };
+
+  // the attributes a player's world may change on another player's character (C_NPC.attribute indexes)
+  enum class Attribute : uint8_t {
+    HitPoints = 0, // ATR_HITPOINTS
+    Mana      = 2, // ATR_MANA
+    };
+
+  // player -> server, reliable: the scripts of the player's world have changed the hit points or mana of another
+  // player's character by value (MP-33): a heal cast on it, the life a drain spell gives back to its caster. The server
+  // owns the stats of every character (MP-29): it changes them in its world and sends them on with PlayerStats. A
+  // player's own character's changes go with PlayerStatChange instead.
+  struct AttributeChange {
+    uint32_t    playerId = 0;
+    uint32_t    target   = 0;   // entity id of another player's character, never 0
+    Attribute   attribute = Attribute::HitPoints;
+    int32_t     value    = 0;   // never 0, |value| <= MaxAttributeChange
+    };
+  constexpr int32_t MaxAttributeChange = 1000000;
+
   using Message = std::variant<Hello,Welcome,Reject,Chat,PlayerJoined,PlayerLeft,PlayerSpawn,PlayerState,WorldTime,
                                PlayerAttack,Hit,SpawnEntity,DespawnEntity,NpcStates,PlayerItem,ItemTaken,
                                PlayerInventory,MobState,PlayerMob,MobTaken,PlayerStats,PlayerStatChange,ScriptNotice,
-                               WorldInfo,PlayerPortal,ChangeWorld,MoverState>;
+                               WorldInfo,PlayerPortal,ChangeWorld,MoverState,MagicHit,AttributeChange>;
 
   std::vector<uint8_t> encode(const Message& msg);
   // Returns nothing for truncated, oversized or unknown packets.

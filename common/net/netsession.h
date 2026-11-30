@@ -196,6 +196,23 @@ class NetSession final {
     // Client: the notices received from the host since the last call, oldest first.
     auto     takeNotices() -> std::vector<ScriptNotice>;
 
+    // Magic states and heals from other players (MP-33). The host's copy of a player's character runs no scripts: a
+    // spell that reaches it there is sent to its player, whose own world puts the character into the spell's state;
+    // what a player's scripts do to the hit points or mana of another player's character goes to the host, which owns
+    // the stats (MP-29).
+    using MagicHit        = NetProtocol::MagicHit;
+    using AttributeChange = NetProtocol::AttributeChange;
+    // Host: sends a spell that has reached the character of player pid. Ignored on a client, for the host itself and
+    // for players not in the session.
+    void     sendMagicHit(PlayerId pid, const MagicHit& m);
+    // Client: the spells received from the host since the last call, oldest first.
+    auto     takeMagicHits() -> std::vector<MagicHit>;
+    // Client: sends a change of the hit points or mana of another player's character to the host (playerId is filled
+    // in here); false when offline, and on the host.
+    bool     sendAttributeChange(const AttributeChange& c);
+    // Host: the changes the clients have sent since the last call, oldest first, with playerId of the sender.
+    auto     takeAttributeChanges() -> std::vector<AttributeChange>;
+
     // Time of day in the host's world (gtime::toInt()): the host owns the clock, the clients follow.
     // at most this often the host sends its time while the clock runs normally
     static constexpr uint64_t WorldTimeIntervalMs = 1000;
@@ -381,6 +398,8 @@ class NetSession final {
     std::vector<MobTaken>                            mobAnswers;
     std::vector<MoverState>                          moverChanges;
     std::vector<ScriptNotice>                        notices;
+    std::vector<MagicHit>                            magicHits;
+    std::vector<AttributeChange>                     attributeChanges;
     // host: what each client has been sent of each npc; client: the npc states not taken yet
     struct NpcSent {
       NpcState st;

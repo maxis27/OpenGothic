@@ -486,6 +486,31 @@ auto NetSession::takeNotices() -> std::vector<ScriptNotice> {
   return std::exchange(notices, {});
   }
 
+void NetSession::sendMagicHit(PlayerId pid, const MagicHit& m) {
+  if(!server || st!=State::Online || m.target==0)
+    return;
+  for(auto& [peer,id]:peers)
+    if(id==pid && pid!=NoPlayer)
+      send(peer, m);
+  }
+
+auto NetSession::takeMagicHits() -> std::vector<MagicHit> {
+  return std::exchange(magicHits, {});
+  }
+
+bool NetSession::sendAttributeChange(const AttributeChange& c) {
+  if(server || st!=State::Online || c.target==0 || c.value==0)
+    return false;
+  AttributeChange msg = c;
+  msg.playerId = self;
+  send(hostPeer, msg);
+  return true;
+  }
+
+auto NetSession::takeAttributeChanges() -> std::vector<AttributeChange> {
+  return std::exchange(attributeChanges, {});
+  }
+
 void NetSession::sendHit(WorldId w, const Hit& h) {
   if(!server || st!=State::Online || h.target==0)
     return;
@@ -680,6 +705,8 @@ void NetSession::clearWorld() {
   mobAnswers.clear();
   moverChanges.clear();
   notices.clear();
+  magicHits.clear();
+  attributeChanges.clear();
   }
 
 void NetSession::forgetPlayer(PlayerId id) {
@@ -692,6 +719,7 @@ void NetSession::forgetPlayer(PlayerId id) {
   statsMap.erase(id);
   statsSent.erase(id);
   std::erase_if(statChanges,[id](const PlayerStatChange& c){ return c.playerId==id; });
+  std::erase_if(attributeChanges,[id](const AttributeChange& c){ return c.playerId==id; });
   std::erase_if(attacks,    [id](const PlayerAttack& a){ return a.playerId==id; });
   std::erase_if(itemEvents, [id](const PlayerItem&   e){ return e.playerId==id; });
   std::erase_if(mobEvents,  [id](const PlayerMob&    e){ return e.playerId==id; });
@@ -786,6 +814,14 @@ void NetSession::hostEvent(const NetTransport::Event& e) {
     PlayerStatChange m = *c;
     m.playerId = from;
     statChanges.push_back(m);
+    return;
+    }
+  if(auto c = std::get_if<AttributeChange>(&*msg)) {
+    if(attributeChanges.size()>=MaxPending)
+      return;
+    AttributeChange m = *c;
+    m.playerId = from;
+    attributeChanges.push_back(m);
     return;
     }
   if(auto p = std::get_if<PlayerPortal>(&*msg)) {
@@ -1025,6 +1061,11 @@ void NetSession::clientEvent(const NetTransport::Event& e) {
   if(auto m = std::get_if<ScriptNotice>(&*msg)) {
     if(st==State::Online && notices.size()<MaxPending)
       notices.push_back(*m);
+    return;
+    }
+  if(auto m = std::get_if<MagicHit>(&*msg)) {
+    if(st==State::Online && magicHits.size()<MaxPending)
+      magicHits.push_back(*m);
     return;
     }
   if(auto m = std::get_if<Hit>(&*msg)) {

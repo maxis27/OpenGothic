@@ -802,6 +802,24 @@ auto World::takeNetNotices() -> std::vector<std::pair<uint32_t,NetProtocol::Scri
   return std::exchange(netNotices, {});
   }
 
+void World::addNetMagic(const NetProtocol::MagicHit& m) {
+  if(netMagic.size()<MaxNetHits)
+    netMagic.push_back(m);
+  }
+
+auto World::takeNetMagic() -> std::vector<NetProtocol::MagicHit> {
+  return std::exchange(netMagic, {});
+  }
+
+void World::addNetAttributeChange(const NetProtocol::AttributeChange& c) {
+  if(netAttributeChanges.size()<MaxNetHits)
+    netAttributeChanges.push_back(c);
+  }
+
+auto World::takeNetAttributeChanges() -> std::vector<NetProtocol::AttributeChange> {
+  return std::exchange(netAttributeChanges, {});
+  }
+
 void World::addNetStatShift(const NetProtocol::Stats& before, const NetProtocol::Stats& after) {
   auto add = [](auto& to, const auto& b, const auto& a) {
     for(size_t i=0; i<to.size(); ++i)

@@ -298,7 +298,8 @@ void Effect::bindAttaches(const Pose& p, const Skeleton& to) {
     pfx.setMesh(meshEmitter,pose);
   }
 
-void Effect::onCollide(World& world, const VisualFx* root, const Vec3& pos, Npc* npc, Npc* other, int32_t splId) {
+void Effect::onCollide(World& world, const VisualFx* root, const Vec3& pos, Npc* npc, Npc* other, int32_t splId,
+                       bool assessMagic) {
   if(root==nullptr)
     return;
 
@@ -310,7 +311,7 @@ void Effect::onCollide(World& world, const VisualFx* root, const Vec3& pos, Npc*
    // Gothic 2 instead introduced new vfx emFXCollDynPerc specific for this purpose
   const bool g2     = world.version().game==2;
   const auto sender = g2 ? root->emFXCollDynPerc : vfx;
-  if(sender!=nullptr && sender->sendAssessMagic && npc!=nullptr) {
+  if(assessMagic && sender!=nullptr && sender->sendAssessMagic && npc!=nullptr) {
     auto oth = other==nullptr ? npc : other;
     npc->perceptionProcess(*oth,npc,0,PERC_ASSESSMAGIC);
     }

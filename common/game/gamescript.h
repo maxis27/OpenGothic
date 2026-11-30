@@ -318,6 +318,7 @@ class GameScript final {
     int  npc_getstatetime    (std::shared_ptr<zenkit::INpc> npcRef);
     void npc_setstatetime    (std::shared_ptr<zenkit::INpc> npcRef, int val);
     void npc_changeattribute (std::shared_ptr<zenkit::INpc> npcRef, int atr, int val);
+    void reportNetAttribute  (Npc& npc, int atr, int val);
     bool npc_isonfp          (std::shared_ptr<zenkit::INpc> npcRef, std::string_view val);
     int  npc_getheighttonpc  (std::shared_ptr<zenkit::INpc> aRef, std::shared_ptr<zenkit::INpc> bRef);
     std::shared_ptr<zenkit::IItem> npc_getequippedmeleeweapon (std::shared_ptr<zenkit::INpc> npcRef);

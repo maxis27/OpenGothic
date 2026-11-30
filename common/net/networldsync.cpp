@@ -779,7 +779,8 @@ void sendState(NetSession& session, World& world) {
   if(auto it = pl.inventory().activeWeapon(); it!=nullptr && pl.weaponState()==WeaponState::Mage)
     s.spell = uint32_t(it->clsId());
   // using a mob, the hero plays the mob's animations: the copies play the same ones (MP-24)
-  if(pl.interactive()!=nullptr)
+  // and so do they in a magic state (frozen, asleep, whirled up, ...): its animations are the scripts' (MP-33)
+  if(pl.interactive()!=nullptr || (pl.hasAiState() && !pl.isDown()))
     pl.netAnims(s.anims, NetProtocol::MaxNpcAnims, NetProtocol::MaxAnimNameLength);
   session.sendPlayerState(s);
   }
@@ -1098,6 +1099,51 @@ void syncHits(NetSession& session, World& world) {
       continue; // not in this world (yet)
     Npc* attacker = h.attacker!=0 ? ids.npc(NetEntityId{h.attacker}) : nullptr;
     target->takeNetHit(attacker, h);
+    }
+  }
+
+// host: sends the spells that have reached the other players' characters in its world to their players; client: the
+// hero gets the ones that have reached it there (MP-33) and the host gets what this world's scripts did to the hit
+// points or mana of the other players' characters
+void syncMagic(NetSession& session, World& world) {
+  auto& ids = world.netEntities();
+  if(session.isHost()) {
+    for(auto& m:world.takeNetMagic())
+      for(auto& r:world.remotePlayers())
+        if(ids.id(*r.npc)==NetEntityId{m.target})
+          session.sendMagicHit(r.playerId, m);
+    return;
+    }
+  for(auto& c:world.takeNetAttributeChanges())
+    session.sendAttributeChange(c);
+  Npc& hero = *world.player();
+  for(auto& m:session.takeMagicHits()) {
+    if(ids.id(hero)!=NetEntityId{m.target})
+      continue; // the hero before a respawn, or in another world
+    if(!world.script().isSpellId(m.spell)) {
+      Log::e("multiplayer: unknown spell ", m.spell, " has reached the hero");
+      continue;
+      }
+    Npc* attacker = m.attacker!=0 ? ids.npc(NetEntityId{m.attacker}) : nullptr;
+    hero.takeNetMagic(attacker, m.spell);
+    }
+  }
+
+// host: what the clients' scripts did to the hit points or mana of another player's character: a heal cast on it, the
+// life a drain spell gives back to its caster (MP-33)
+void receiveAttributeChanges(NetSession& session, World& world) {
+  auto& ids = world.netEntities();
+  auto& st  = world.netSync();
+  for(auto& c:session.takeAttributeChanges()) {
+    if(session.playerList().count(c.playerId)==0 || session.playerWorld(c.playerId)!=st.world)
+      continue;
+    Npc* npc = ids.npc(NetEntityId{c.target});
+    if(npc==nullptr || !npc->isNetPlayer() || npc==world.remotePlayer(c.playerId))
+      continue; // not a player's character, or the sender's own: that one's changes come with PlayerStatChange
+    if(npc->isDead())
+      continue;
+    // hit points at 0 or below: the character dies in its tick (Npc::checkHealth)
+    npc->changeAttribute(c.attribute==NetProtocol::Attribute::HitPoints ? ATR_HITPOINTS : ATR_MANA, c.value);
     }
   }
 
@@ -1656,6 +1702,8 @@ void NetWorldSync::tick(NetSession* session, World& world) {
     world.takeNetPortal(); // nobody to ask
     world.takeNetHits(); // nobody to send them to
     world.takeNetNotices();
+    world.takeNetMagic();
+    world.takeNetAttributeChanges();
     world.takeNetStatShift();
     world.takeNetItemEvents();
     world.takeNetMobEvents();
@@ -1665,6 +1713,7 @@ void NetWorldSync::tick(NetSession* session, World& world) {
   if(session->isHost()) {
     tickHost(*session, world);
     receiveStatChanges(*session, world);
+    receiveAttributeChanges(*session, world);
     receiveItems(*session, world); // before sendEntities: the items taken go out with it
     sendEntities(*session, world);
     sendNpcStates(*session, world);
@@ -1692,6 +1741,7 @@ void NetWorldSync::tick(NetSession* session, World& world) {
   receiveAttacks(*session, world);
   applyStates(*session, world);
   syncHits   (*session, world);
+  syncMagic  (*session, world);
   // after the hits: a client gets the hit points of a Hit, then the stats that follow from it
   if(session->isHost())
     sendStats(*session, world); else

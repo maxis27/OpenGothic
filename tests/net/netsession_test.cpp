@@ -690,6 +690,27 @@ void testSession(uint16_t port) {
   check(milten.session->takeNotices().empty() && host.session->takeNotices().empty() && diego.session->takeNotices().empty(),
         "notices reach no other player");
 
+  // a spell that reached a player's character on the host goes to that player only; heals go to the host (MP-33)
+  host.session->sendMagicHit(diegoId, {7, 16, 3});
+  host.session->sendMagicHit(NetSession::HostPlayer, {7, 1, 3});
+  diego.session->sendMagicHit(milten.session->playerId(), {7, 16, 3}); // clients can't
+  std::vector<NetSession::MagicHit> diegoMagic;
+  ok = runUntil({&host,&diego,&milten}, [&]{
+    for(auto& m:diego.session->takeMagicHits()) diegoMagic.push_back(m);
+    return !diegoMagic.empty();
+    });
+  check(ok && diegoMagic.size()==1 && diegoMagic[0]==NetSession::MagicHit{7, 16, 3}, "a spell reaches its player");
+  check(diego.session->sendAttributeChange({0, 21, NetProtocol::Attribute::HitPoints, 40}), "a client sends a heal");
+  check(!host.session->sendAttributeChange({0, 16, NetProtocol::Attribute::HitPoints, 40}), "the host sends no heals");
+  std::vector<NetSession::AttributeChange> heals;
+  ok = runUntil({&host,&diego,&milten}, [&]{
+    for(auto& c:host.session->takeAttributeChanges()) heals.push_back(c);
+    return !heals.empty();
+    });
+  check(ok && heals.size()==1 && heals[0].playerId==diegoId && heals[0].target==21 && heals[0].value==40,
+        "a heal reaches the host with its sender");
+  check(milten.session->takeMagicHits().empty() && host.session->takeMagicHits().empty(), "spells reach no other player");
+
   Player gorn;
   gorn.session = NetSession::connect("127.0.0.1", port, "Gorn");
   gorn.attach("Gorn");

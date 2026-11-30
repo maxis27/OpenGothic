@@ -409,6 +409,30 @@ void testEncoding() {
   auto cutMover = encode(gate);
   check(!decode(cutMover.data(), cutMover.size()-1), "truncated MoverState is refused");
 
+  // magic states (MP-33)
+  MagicHit freeze{12, 34, 5};
+  auto fm = roundTrip(freeze, s);
+  check(fm!=nullptr && *fm==freeze, "MagicHit round trip");
+  auto refusedMagic = [&](const Message& m, const char* what) {
+    auto b = encode(m);
+    check(!decode(b.data(), b.size()), what);
+    };
+  auto badHit = freeze; badHit.target = 0;      refusedMagic(badHit, "MagicHit without target is refused");
+  badHit = freeze; badHit.spell = -1;           refusedMagic(badHit, "MagicHit without spell is refused");
+  auto cutMagic = encode(freeze);
+  check(!decode(cutMagic.data(), cutMagic.size()-1), "truncated MagicHit is refused");
+  AttributeChange heal{3, 34, Attribute::HitPoints, 50};
+  auto hm = roundTrip(heal, s);
+  check(hm!=nullptr && hm->playerId==3 && hm->target==34 && hm->attribute==Attribute::HitPoints && hm->value==50,
+        "AttributeChange round trip");
+  AttributeChange drain{3, 34, Attribute::Mana, -20};
+  auto mm = roundTrip(drain, s);
+  check(mm!=nullptr && mm->attribute==Attribute::Mana && mm->value==-20, "AttributeChange of mana round trip");
+  auto badAtr = heal; badAtr.target = 0;                     refusedMagic(badAtr, "AttributeChange without target is refused");
+  badAtr = heal; badAtr.value = 0;                           refusedMagic(badAtr, "AttributeChange of nothing is refused");
+  badAtr = heal; badAtr.value = MaxAttributeChange+1;        refusedMagic(badAtr, "AttributeChange past MaxAttributeChange is refused");
+  badAtr = heal; badAtr.attribute = Attribute(1);            refusedMagic(badAtr, "AttributeChange of another attribute is refused");
+
   // mobs (MP-24)
   MobState door{1, 120, 1, MobState::Cracked, MobTrigger::Trigger, 3, {}};
   auto dm = roundTrip(door, s);
