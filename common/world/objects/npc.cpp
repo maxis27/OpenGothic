@@ -2147,7 +2147,7 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
   reportNetHit(&other,hpBefore,netFlags,isSpell ? splId : -1);
   }
 
-void Npc::takeNetHit(Npc* other, const NetProtocol::Hit& hit) {
+void Npc::netTakeHit(Npc* other, const NetProtocol::Hit& hit) {
   using NetHit = NetProtocol::Hit;
   if(other!=nullptr)
     lastHit = other;
@@ -2191,7 +2191,7 @@ void Npc::takeNetHit(Npc* other, const NetProtocol::Hit& hit) {
     emitSoundSVM("SVM_%d_AARGH");
   }
 
-void Npc::takeNetMagic(Npc* other, int32_t splId) {
+void Npc::netTakeMagic(Npc* other, int32_t splId) {
   if(isDown())
     return;
   lastHitSpell = splId;
@@ -2631,7 +2631,7 @@ void Npc::tick(uint64_t dt) {
 
   assert(go2.flag!=GoToHint::GT_Enemy && go2.flag!=GoToHint::GT_EnemyG);
 
-  // NetProxy: hit points and death come from the network (Npc::takeNetHit), not from this world; except for the
+  // NetProxy: hit points and death come from the network (Npc::netTakeHit), not from this world; except for the
   // host's copies of the other players' characters: the host owns their stats (MP-29)
   const bool netHost = Gothic::inst().isMultiplayer() && !Gothic::inst().isNetClient();
   if(aiPolicy!=NpcProcessPolicy::NetProxy || netHost) {

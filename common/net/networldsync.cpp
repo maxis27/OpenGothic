@@ -1098,7 +1098,7 @@ void syncHits(NetSession& session, World& world) {
     if(target==nullptr)
       continue; // not in this world (yet)
     Npc* attacker = h.attacker!=0 ? ids.npc(NetEntityId{h.attacker}) : nullptr;
-    target->takeNetHit(attacker, h);
+    target->netTakeHit(attacker, h);
     }
   }
 
@@ -1125,7 +1125,7 @@ void syncMagic(NetSession& session, World& world) {
       continue;
       }
     Npc* attacker = m.attacker!=0 ? ids.npc(NetEntityId{m.attacker}) : nullptr;
-    hero.takeNetMagic(attacker, m.spell);
+    hero.netTakeMagic(attacker, m.spell);
     }
   }
 
