@@ -84,6 +84,128 @@ static const char* bodyStateNames[] = {
   "CONTROLLING", "MAX",
   };
 
+// Daedalus scripts store text in the Windows code page of their localization; JSON needs UTF-8.
+static const uint16_t cp1250[128] = {
+  0x20AC, 0xFFFD, 0x201A, 0xFFFD, 0x201E, 0x2026, 0x2020, 0x2021,
+  0xFFFD, 0x2030, 0x0160, 0x2039, 0x015A, 0x0164, 0x017D, 0x0179,
+  0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+  0xFFFD, 0x2122, 0x0161, 0x203A, 0x015B, 0x0165, 0x017E, 0x017A,
+  0x00A0, 0x02C7, 0x02D8, 0x0141, 0x00A4, 0x0104, 0x00A6, 0x00A7,
+  0x00A8, 0x00A9, 0x015E, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x017B,
+  0x00B0, 0x00B1, 0x02DB, 0x0142, 0x00B4, 0x00B5, 0x00B6, 0x00B7,
+  0x00B8, 0x0105, 0x015F, 0x00BB, 0x013D, 0x02DD, 0x013E, 0x017C,
+  0x0154, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x0139, 0x0106, 0x00C7,
+  0x010C, 0x00C9, 0x0118, 0x00CB, 0x011A, 0x00CD, 0x00CE, 0x010E,
+  0x0110, 0x0143, 0x0147, 0x00D3, 0x00D4, 0x0150, 0x00D6, 0x00D7,
+  0x0158, 0x016E, 0x00DA, 0x0170, 0x00DC, 0x00DD, 0x0162, 0x00DF,
+  0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7,
+  0x010D, 0x00E9, 0x0119, 0x00EB, 0x011B, 0x00ED, 0x00EE, 0x010F,
+  0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7,
+  0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
+  };
+
+static const uint16_t cp1251[128] = {
+  0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021,
+  0x20AC, 0x2030, 0x0409, 0x2039, 0x040A, 0x040C, 0x040B, 0x040F,
+  0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+  0xFFFD, 0x2122, 0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F,
+  0x00A0, 0x040E, 0x045E, 0x0408, 0x00A4, 0x0490, 0x00A6, 0x00A7,
+  0x0401, 0x00A9, 0x0404, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x0407,
+  0x00B0, 0x00B1, 0x0406, 0x0456, 0x0491, 0x00B5, 0x00B6, 0x00B7,
+  0x0451, 0x2116, 0x0454, 0x00BB, 0x0458, 0x0405, 0x0455, 0x0457,
+  0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417,
+  0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F,
+  0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427,
+  0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F,
+  0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437,
+  0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F,
+  0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447,
+  0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F,
+  };
+
+static const uint16_t cp1252[128] = {
+  0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+  0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD,
+  0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+  0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178,
+  0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7,
+  0x00A8, 0x00A9, 0x00AA, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x00AF,
+  0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4, 0x00B5, 0x00B6, 0x00B7,
+  0x00B8, 0x00B9, 0x00BA, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x00BF,
+  0x00C0, 0x00C1, 0x00C2, 0x00C3, 0x00C4, 0x00C5, 0x00C6, 0x00C7,
+  0x00C8, 0x00C9, 0x00CA, 0x00CB, 0x00CC, 0x00CD, 0x00CE, 0x00CF,
+  0x00D0, 0x00D1, 0x00D2, 0x00D3, 0x00D4, 0x00D5, 0x00D6, 0x00D7,
+  0x00D8, 0x00D9, 0x00DA, 0x00DB, 0x00DC, 0x00DD, 0x00DE, 0x00DF,
+  0x00E0, 0x00E1, 0x00E2, 0x00E3, 0x00E4, 0x00E5, 0x00E6, 0x00E7,
+  0x00E8, 0x00E9, 0x00EA, 0x00EB, 0x00EC, 0x00ED, 0x00EE, 0x00EF,
+  0x00F0, 0x00F1, 0x00F2, 0x00F3, 0x00F4, 0x00F5, 0x00F6, 0x00F7,
+  0x00F8, 0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x00FD, 0x00FE, 0x00FF,
+  };
+
+static bool isUtf8(std::string_view s) {
+  for(size_t i=0; i<s.size();) {
+    const uint8_t c = uint8_t(s[i]);
+    size_t        n = 0;
+    if(c<0x80)
+      n = 0;
+    else if((c&0xE0)==0xC0 && c>=0xC2)
+      n = 1;
+    else if((c&0xF0)==0xE0)
+      n = 2;
+    else if((c&0xF8)==0xF0 && c<=0xF4)
+      n = 3;
+    else
+      return false;
+    if(i+n>=s.size() && n>0)
+      return false;
+    for(size_t k=1; k<=n; ++k)
+      if((uint8_t(s[i+k])&0xC0)!=0x80)
+        return false;
+    i += n+1;
+    }
+  return true;
+  }
+
+static std::string gameText(std::string_view s) {
+  if(isUtf8(s))
+    return std::string(s);
+
+  const uint16_t* table = cp1250;
+  switch(ScriptLang(Gothic::inst().settingsGetI("GAME", "language"))) {
+    case ScriptLang::RU:
+      table = cp1251;
+      break;
+    case ScriptLang::FR:
+    case ScriptLang::ES:
+    case ScriptLang::IT:
+      table = cp1252;
+      break;
+    default:
+      // PL, CZ, and DE/EN (their letters are the same in 1250 and 1252)
+      break;
+    }
+
+  std::string ret;
+  ret.reserve(s.size()+s.size()/2);
+  for(char ch:s) {
+    const uint8_t c = uint8_t(ch);
+    if(c<0x80) {
+      ret.push_back(ch);
+      continue;
+      }
+    const uint32_t u = table[c-0x80];
+    if(u<0x800) {
+      ret.push_back(char(0xC0 | (u>>6)));
+      ret.push_back(char(0x80 | (u&0x3F)));
+      } else {
+      ret.push_back(char(0xE0 | (u>>12)));
+      ret.push_back(char(0x80 | ((u>>6)&0x3F)));
+      ret.push_back(char(0x80 | (u&0x3F)));
+      }
+    }
+  return ret;
+  }
+
 static bool iequals(std::string_view a, std::string_view b) {
   if(a.size()!=b.size())
     return false;
@@ -120,7 +242,8 @@ static std::string_view symbolName(World& world, size_t id) {
   }
 
 static void writeStr(JsonWriter& w, std::string_view s) {
-  w.String(s.data(), rapidjson::SizeType(s.size()));
+  const auto u = gameText(s);
+  w.String(u.data(), rapidjson::SizeType(u.size()));
   }
 
 static void writeVec(JsonWriter& w, const Vec3& v) {
@@ -152,6 +275,7 @@ McpGameTools::McpGameTools(MainWindow& owner, uint16_t port)
   marvin.print.bind(this, &McpGameTools::onMarvinPrint);
   Gothic::inst().onPrint      .bind(this, &McpGameTools::onPrint);
   Gothic::inst().onPrintScreen.bind(this, &McpGameTools::onPrintScreen);
+  Gothic::inst().onStartLoading.bind(this, &McpGameTools::onStartLoading);
   setupTools();
   server.start();
   }
@@ -159,6 +283,11 @@ McpGameTools::McpGameTools(MainWindow& owner, uint16_t port)
 McpGameTools::~McpGameTools() {
   Gothic::inst().onPrint      .ubind(this, &McpGameTools::onPrint);
   Gothic::inst().onPrintScreen.ubind(this, &McpGameTools::onPrintScreen);
+  Gothic::inst().onStartLoading.ubind(this, &McpGameTools::onStartLoading);
+  }
+
+void McpGameTools::onStartLoading() {
+  messages.clear();
   }
 
 void McpGameTools::tick() {
@@ -240,7 +369,7 @@ void McpGameTools::setupTools() {
       &McpGameTools::saveGame);
   add("wait",
       "Lets the game run, for a time or until a condition: 'in_game' (world loaded, no loading screen or video) "
-      "or 'idle' (no loading or saving in progress).",
+      "or 'idle' (no loading or saving in progress). Intro videos need Escape (press_keys) to be skipped.",
       R"({"type":"object","properties":{)"
       R"("ms":{"type":"integer","description":"Time to wait, or timeout when 'until' is set. Default 1000 (60000 with 'until'), max 120000"},)"
       R"("until":{"type":"string","enum":["in_game","idle"]}}})",
@@ -289,7 +418,7 @@ void McpGameTools::gameStatus(McpServer::Call& c) {
     }
 
   w.Key("dialogOpen"); w.Bool(owner.dialogs.isActive());
-  if(owner.dialogs.isActive()) {
+  if(owner.dialogs.isActive() && owner.dialogs.isChoiceMenuActive()) {
     w.Key("dialogChoices");
     w.StartArray();
     for(auto& ch:owner.dialogs.choices())
@@ -536,8 +665,8 @@ void McpGameTools::console(McpServer::Call& c) {
   marvinOut.clear();
   const bool ok = marvin.exec(cmd);
   if(!ok)
-    return c.error(marvinOut.empty() ? std::string("unknown or invalid command") : marvinOut);
-  c.text(marvinOut.empty() ? std::string("ok") : marvinOut);
+    return c.error(marvinOut.empty() ? std::string("unknown or invalid command") : gameText(marvinOut));
+  c.text(marvinOut.empty() ? std::string("ok") : gameText(marvinOut));
   }
 
 void McpGameTools::onMarvinPrint(std::string_view s) {
@@ -729,7 +858,12 @@ void McpGameTools::wait(McpServer::Call& c) {
       }
     if(Application::tickCount()-c.startTime<ms)
       return false;
-    c.text(until.empty() ? "ok" : "timed out waiting for " + until);
+    if(until.empty())
+      c.text("ok");
+    else if(owner.video.isActive())
+      c.text("timed out waiting for " + until + ": a video is playing, press Escape to skip it");
+    else
+      c.text("timed out waiting for " + until);
     return true;
     };
   }
@@ -738,7 +872,7 @@ void McpGameTools::readLog(McpServer::Call& c) {
   const size_t lines = size_t(std::clamp(c.num("lines", 50), 1.0, 1000.0));
   std::string  out;
   for(auto& l:McpServer::logTail(lines, c.str("filter"))) {
-    out += l;
+    out += gameText(l);
     out += '\n';
     }
   c.text(out.empty() ? std::string("(empty)") : out);

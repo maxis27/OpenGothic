@@ -97,12 +97,18 @@ class McpServer final {
     void        callTool(const std::string& name, const rapidjson::Value* args, rapidjson::Value& result, rapidjson::Document::AllocatorType& a);
     std::string toolsListJson() const;
 
+    struct Connection {
+      std::thread                       thread;
+      std::shared_ptr<std::atomic_bool> done;
+      };
+
     uint16_t                           listenPort = 0;
     intptr_t                           listenSock = -1;
     std::thread                        thread;
     std::atomic_bool                   stop{false};
 
     std::vector<Tool>                  tools;
+    std::vector<Connection>            connections;
 
     std::mutex                         sync;
     std::condition_variable            cv;

@@ -287,9 +287,27 @@ void McpServer::threadFunc() {
     if(conn<0)
       continue;
 #endif
-    serveConnection(conn);
-    closeSock(conn);
+    // one thread per connection: a long tool call (wait, held keys) must not block the others
+    auto done = std::make_shared<std::atomic_bool>(false);
+    connections.push_back({std::thread([this, conn, done]() {
+      serveConnection(conn);
+      closeSock(conn);
+      done->store(true);
+      }), done});
+
+    for(size_t i=0; i<connections.size();) {
+      if(connections[i].done->load()) {
+        connections[i].thread.join();
+        connections.erase(connections.begin()+ptrdiff_t(i));
+        } else {
+        ++i;
+        }
+      }
     }
+
+  for(auto& c:connections)
+    c.thread.join();
+  connections.clear();
   }
 
 void McpServer::serveConnection(intptr_t sock) {
@@ -461,10 +479,12 @@ std::string McpServer::handleRpc(const rapidjson::Value& msg) {
       if(ar!=params->value.MemberEnd())
         args = &ar->value;
       }
-    if(name==nullptr) {
+    const auto toolName = name!=nullptr ? std::string_view(name->GetString(), name->GetStringLength()) : std::string_view();
+    const bool known    = std::any_of(tools.begin(), tools.end(), [&](const Tool& t){ return t.name==toolName; });
+    if(!known) {
       rapidjson::Value err(rapidjson::kObjectType);
       err.AddMember("code",    -32602, a);
-      err.AddMember("message", "missing tool name", a);
+      err.AddMember("message", jsonStr(name==nullptr ? std::string("missing tool name") : "unknown tool: " + std::string(toolName), a), a);
       resp.AddMember("error", err, a);
       return toJson(resp);
       }

@@ -54,6 +54,7 @@ class McpGameTools final {
     void onMarvinPrint(std::string_view s);
     void onPrint      (std::string_view s);
     void onPrintScreen(std::string_view s, int x, int y, int time, const GthFont& font);
+    void onStartLoading();
 
     MainWindow&              owner;
     McpServer                server;
