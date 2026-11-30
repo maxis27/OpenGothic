@@ -150,10 +150,10 @@ class World final {
     void                 removeRemotePlayers();
     bool                 isRemotePlayer(const Npc& npc) const;
     // Multiplayer: the session's id of the player whose character npc is (player() or another player's), 0 for npcs.
-    uint32_t             avatarPlayerId(const Npc& npc) const;
-    // Multiplayer: the character of player playerId in this world (its avatar, like NetSession::avatar): player() or
-    // another player's character; nullptr when it has none.
-    Npc*                 avatar(uint32_t playerId) const;
+    uint32_t             playerId(const Npc& npc) const;
+    // Multiplayer: the character of player playerId in this world: player() or another player's (remotePlayer);
+    // nullptr when it has none.
+    Npc*                 player(uint32_t playerId) const;
     // The player character nearest to npc: player() or, in multiplayer, another player's character (MP-21).
     // With preferUp a player who is down is taken only when every player is down. nullptr: no player.
     Npc*                 nearestPlayer(const Npc& npc, bool preferUp) const;

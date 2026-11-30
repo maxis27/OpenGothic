@@ -491,10 +491,10 @@ void GameScript::netGiveXp(int32_t xp) {
     return;
 
   auto&    w   = world();
-  uint32_t pid = w.avatarPlayerId(*killer);
+  uint32_t pid = w.playerId(*killer);
   if(pid==0)
     pid = killer->netOwner();
-  Npc* to = w.avatar(pid);
+  Npc* to = w.player(pid);
   if(to==nullptr || to==w.player()) {
     vm.call_function<void>(netGiveXpFn, xp);
     return;
@@ -1976,7 +1976,7 @@ void GameScript::wld_spawnnpcrange(std::shared_ptr<zenkit::INpc> npcRef, int cls
 
   (void)lifeTime;
   // a summon of a player's character: its kills give the experience to that player (MP-30)
-  const uint32_t netOwner = world().avatarPlayerId(*at);
+  const uint32_t netOwner = world().playerId(*at);
   for(int32_t i=0;i<count;++i) {
     auto* npc = world().addNpc(size_t(clsId),at->position());
     if(npc==nullptr)

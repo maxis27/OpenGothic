@@ -1155,7 +1155,7 @@ void syncPortals(NetSession& session, World& world) {
   for(auto& p:asked) {
     if(st.leaving)
       return; // on the way already
-    Npc* who = world.avatar(p.playerId);
+    Npc* who = world.player(p.playerId);
     if(who==nullptr)
       continue;
     if(!isWorldFile(p.name)) {
@@ -1164,7 +1164,7 @@ void syncPortals(NetSession& session, World& world) {
       }
     std::vector<std::string_view> away;
     for(auto& [pid,name]:session.playerList()) {
-      Npc* npc = world.avatar(pid);
+      Npc* npc = world.player(pid);
       if(npc==nullptr || npc->qDistTo(*who)>NetWorldSync::PortalGather*NetWorldSync::PortalGather)
         away.push_back(name);
       }
