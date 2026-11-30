@@ -265,13 +265,13 @@ class World final {
     Item*                addNetItem (size_t itemInstance, const Tempest::Matrix4x4& pos, size_t count, bool dynamic,
                                      size_t owner = size_t(-1));
     // Multiplayer client: the local hero takes item from the ground. Only the host can give it, so the item is held
-    // aside until the host answers (takeHeldItem) and the request is sent (takeNetItemEvents). nullptr: not an item
+    // aside until the host answers (takeNetTake) and the request is sent (takeNetItemEvents). nullptr: not an item
     // of the host's world.
     Item*                netTakeItem(Item& item);
     // multiplayer client: the item the local hero is taking with network id itemId, gone from the ones held aside
-    auto                 takeHeldItem(uint32_t itemId) -> std::unique_ptr<Item>;
-    bool                 isHeldItem(uint32_t itemId) const { return heldItems.count(itemId)>0; }
-    void                 clearHeldItems();
+    auto                 takeNetTake(uint32_t itemId) -> std::unique_ptr<Item>;
+    bool                 isNetTake(uint32_t itemId) const { return netTakes.count(itemId)>0; }
+    void                 clearNetTakes();
     // Multiplayer: what the local hero has done with items (taken, dropped, used), for NetWorldSync to send;
     // kept until taken, at most MaxNetHits of them. entityId and playerId are filled in by the sender.
     void                 addNetItemEvent(const NetProtocol::PlayerItem& e);
@@ -371,7 +371,7 @@ class World final {
     WorldObjects                          wobj;
     std::unique_ptr<Npc>                  lvlInspector;
     // multiplayer client: items the local hero is taking, by network id, until the host answers
-    std::map<uint32_t,std::unique_ptr<Item>> heldItems;
+    std::map<uint32_t,std::unique_ptr<Item>> netTakes;
 
     auto         roomAt(const zenkit::BspNode &node) -> std::string_view;
     auto         portalAt(std::string_view tag) -> BspSector*;

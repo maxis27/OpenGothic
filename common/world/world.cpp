@@ -888,7 +888,7 @@ Item* World::addNetItem(size_t itemInstance, const Tempest::Matrix4x4& pos, size
 
 Item* World::netTakeItem(Item& item) {
   const NetEntityId id = netEntities().id(item);
-  if(!id || heldItems.count(id.value)>0)
+  if(!id || netTakes.count(id.value)>0)
     return nullptr; // not an item of the host's world
   NetProtocol::PlayerItem e;
   e.move     = NetProtocol::ItemMove::Take;
@@ -904,21 +904,21 @@ Item* World::netTakeItem(Item& item) {
   ptr->clearView(); // out of sight while held aside
   addNetItemEvent(e);
   Item* ret = ptr.get();
-  heldItems[id.value] = std::move(ptr);
+  netTakes[id.value] = std::move(ptr);
   return ret;
   }
 
-auto World::takeHeldItem(uint32_t itemId) -> std::unique_ptr<Item> {
-  auto it = heldItems.find(itemId);
-  if(it==heldItems.end())
+auto World::takeNetTake(uint32_t itemId) -> std::unique_ptr<Item> {
+  auto it = netTakes.find(itemId);
+  if(it==netTakes.end())
     return nullptr;
   auto ret = std::move(it->second);
-  heldItems.erase(it);
+  netTakes.erase(it);
   return ret;
   }
 
-void World::clearHeldItems() {
-  heldItems.clear();
+void World::clearNetTakes() {
+  netTakes.clear();
   }
 
 void World::addNetItemEvent(const NetProtocol::PlayerItem& e) {

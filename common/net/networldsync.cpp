@@ -236,7 +236,7 @@ void receiveGroundItems(NetSession& session, World& world) {
 
   for(auto& [eid,e]:list) {
     const NetEntityId id{eid};
-    if(e.kind!=NetProtocol::EntityKind::Item || ids.item(id)!=nullptr || world.isHeldItem(eid))
+    if(e.kind!=NetProtocol::EntityKind::Item || ids.item(id)!=nullptr || world.isNetTake(eid))
       continue;
     if(!isItemInstance(world, e.instance)) {
       Log::e("multiplayer: unknown item instance ", e.instance, " of entity ", eid);
@@ -905,7 +905,7 @@ void sendItems(NetSession& session, World& world) {
     msg.entityId = id.value;
     if(!id || !session.sendItem(msg)) {
       if(e.move==NetProtocol::ItemMove::Take)
-        world.takeHeldItem(e.item); // nobody to ask for it: it's lost like the item a dead host would drop
+        world.takeNetTake(e.item); // nobody to ask for it: it's lost like the item a dead host would drop
       }
     }
   }
@@ -976,7 +976,7 @@ void receiveItems(NetSession& session, World& world) {
 void receiveAnswers(NetSession& session, World& world) {
   auto& pl = *world.player();
   for(auto& a:session.takeAnswers()) {
-    auto it = world.takeHeldItem(a.item);
+    auto it = world.takeNetTake(a.item);
     if(it==nullptr)
       continue;
     if(!a.granted) {
@@ -1659,7 +1659,7 @@ void NetWorldSync::tick(NetSession* session, World& world) {
     world.takeNetStatShift();
     world.takeNetItemEvents();
     world.takeNetMobEvents();
-    world.clearHeldItems();
+    world.clearNetTakes();
     return;
     }
   if(session->isHost()) {
