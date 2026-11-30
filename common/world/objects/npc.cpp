@@ -4506,7 +4506,7 @@ bool Npc::shootBow(Interactive* focOverride) {
   return true;
   }
 
-bool Npc::netShoot(const Npc* target, const Vec3& dir) {
+bool Npc::netShoot(const Npc* target, const Vec3& dir, bool anim) {
   auto rgn = currentRangedWeapon();
   if(rgn==nullptr || rgn->handle().munition<0)
     return false;
@@ -4520,7 +4520,7 @@ bool Npc::netShoot(const Npc* target, const Vec3& dir) {
   // the arrow flies also when the animation is refused (e.g. still drawing the bow): on the host it deals
   // the damage its player's shot has dealt in the player's world
   const auto ws = weaponState();
-  if(ws==WeaponState::Bow || ws==WeaponState::CBow) {
+  if(anim && (ws==WeaponState::Bow || ws==WeaponState::CBow)) {
     visual.setAnimRotate(*this,0);
     setAnim(Anim::Attack);
     }

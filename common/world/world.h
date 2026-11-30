@@ -173,6 +173,7 @@ class World final {
       std::vector<std::string> anims;        // animations of the last state played back
       uint64_t                 lastSeen = 0; // local time the last state arrived
       bool                     unconscious = false; // unconscious in the last state played back
+      std::deque<NetProtocol::NpcAttack> attacks; // shots and spells, waiting for the playback of motion (MP-34)
       };
     auto                 netNpcs() -> std::map<uint32_t,NetNpc>& { return netNpcMotion; }
     auto                 netEntities() -> NetEntityRegistry& { return wobj.netEntities(); }
@@ -193,6 +194,11 @@ class World final {
     // (MP-33), for NetWorldSync to send to the host; kept until taken, at most MaxNetHits of them.
     void                 addNetAttributeChange(const NetProtocol::AttributeChange& c);
     auto                 takeNetAttributeChanges() -> std::vector<NetProtocol::AttributeChange>;
+    // Multiplayer client: creatures the scripts of this world have summoned next to the local hero (MP-34), for
+    // NetWorldSync to have the host spawn them; kept until taken, at most MaxNetHits of them. entityId, world and
+    // playerId are filled in by the sender.
+    void                 addNetSummon(const NetProtocol::PlayerSummon& s);
+    auto                 takeNetSummons() -> std::vector<NetProtocol::PlayerSummon>;
     // Multiplayer client: what putting items on and taking them off has changed in the stats of the local hero since
     // the last call (Inventory::setSlot). The host's copy of the hero equips the same items and gets the same change
     // on its own (MP-23), so NetWorldSync leaves it out of what the hero's world reports (MP-29).
@@ -363,6 +369,7 @@ class World final {
     std::vector<std::pair<uint32_t,NetProtocol::ScriptNotice>> netNotices;
     std::vector<NetProtocol::MagicHit>    netMagic;
     std::vector<NetProtocol::AttributeChange> netAttributeChanges;
+    std::vector<NetProtocol::PlayerSummon> netSummons;
     NetProtocol::Stats                    netStatShift;
     std::vector<NetProtocol::PlayerItem>  netItemEvents;
     std::vector<NetProtocol::PlayerMob>   netMobEvents;

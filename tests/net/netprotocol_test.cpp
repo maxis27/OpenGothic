@@ -218,7 +218,7 @@ void testEncoding() {
   ns.time = 1234;
   NpcState n1;
   n1.entityId = 21; n1.x = 1; n1.y = -2; n1.z = 3; n1.rotation = 90; n1.bodyState = 5; n1.hp = 12;
-  n1.walkMode = 2; n1.weaponState = 3; n1.anims = {"S_SIT", "T_JOINT_RANDOM_1"};
+  n1.walkMode = 2; n1.weaponState = 3; n1.spell = 0x777; n1.anims = {"S_SIT", "T_JOINT_RANDOM_1"};
   NpcState n2;
   n2.entityId = 22;
   ns.npcs = {n1, n2};
@@ -227,8 +227,8 @@ void testEncoding() {
   if(states!=nullptr && states->npcs.size()==2) {
     auto& a = states->npcs[0];
     check(a.entityId==21 && a.seq==9 && a.time==1234 && a.x==1 && a.y==-2 && a.z==3 && a.rotation==90 &&
-          a.bodyState==5 && a.hp==12 && a.walkMode==2 && a.weaponState==3 && a.anims==n1.anims &&
-          states->npcs[1].anims.empty(), "NpcState round trip");
+          a.bodyState==5 && a.hp==12 && a.walkMode==2 && a.weaponState==3 && a.spell==0x777 && a.anims==n1.anims &&
+          states->npcs[1].anims.empty() && states->npcs[1].spell==0, "NpcState round trip");
     }
   auto noIdNpc = ns;
   noIdNpc.npcs[1].entityId = 0;
@@ -432,6 +432,39 @@ void testEncoding() {
   badAtr = heal; badAtr.value = 0;                           refusedMagic(badAtr, "AttributeChange of nothing is refused");
   badAtr = heal; badAtr.value = MaxAttributeChange+1;        refusedMagic(badAtr, "AttributeChange past MaxAttributeChange is refused");
   badAtr = heal; badAtr.attribute = Attribute(1);            refusedMagic(badAtr, "AttributeChange of another attribute is refused");
+
+  // shots and spells of npcs, summons of players (MP-34)
+  NpcAttack arrow{1, 21, 5000, 15, AttackMove::Shoot, 1.f, -2.f, 3.f, 0, 0};
+  auto am = roundTrip(arrow, s);
+  check(am!=nullptr && *am==arrow, "NpcAttack Shoot round trip");
+  NpcAttack fireball{1, 21, 5001, 0, AttackMove::Cast, 0, 0, 0, 0x555, 3};
+  auto fb = roundTrip(fireball, s);
+  check(fb!=nullptr && *fb==fireball, "NpcAttack Cast round trip");
+  auto refusedMsg = [&](const Message& m, const char* what) {
+    auto b = encode(m);
+    check(!decode(b.data(), b.size()), what);
+    };
+  auto badAttack = arrow; badAttack.world = NoWorld;          refusedMsg(badAttack, "NpcAttack without world is refused");
+  badAttack = arrow; badAttack.entityId = 0;                  refusedMsg(badAttack, "NpcAttack without npc is refused");
+  badAttack = arrow; badAttack.move = AttackMove::Swing;      refusedMsg(badAttack, "NpcAttack of a blow is refused");
+  badAttack = arrow; badAttack.move = AttackMove::Invest;     refusedMsg(badAttack, "NpcAttack of a charge is refused");
+  badAttack = arrow; badAttack.spell = 0x555;                 refusedMsg(badAttack, "NpcAttack Shoot with a spell is refused");
+  badAttack = fireball; badAttack.spell = 0;                  refusedMsg(badAttack, "NpcAttack Cast without spell is refused");
+  badAttack = fireball; badAttack.level = 0;                  refusedMsg(badAttack, "NpcAttack Cast without level is refused");
+  badAttack = fireball; badAttack.level = MaxSpellLevel+1;    refusedMsg(badAttack, "NpcAttack Cast past MaxSpellLevel is refused");
+  badAttack = arrow; badAttack.dx = std::nanf("");            refusedMsg(badAttack, "NpcAttack with a NaN velocity is refused");
+  auto cutNpcAttack = encode(arrow);
+  check(!decode(cutNpcAttack.data(), cutNpcAttack.size()-1), "truncated NpcAttack is refused");
+  PlayerSummon skeleton{3, 16, 1, 0x999, 2};
+  auto sm = roundTrip(skeleton, s);
+  check(sm!=nullptr && *sm==skeleton, "PlayerSummon round trip");
+  auto badSummon = skeleton; badSummon.entityId = 0;          refusedMsg(badSummon, "PlayerSummon without summoner is refused");
+  badSummon = skeleton; badSummon.world = NoWorld;            refusedMsg(badSummon, "PlayerSummon without world is refused");
+  badSummon = skeleton; badSummon.instance = 0;               refusedMsg(badSummon, "PlayerSummon without creature is refused");
+  badSummon = skeleton; badSummon.count = 0;                  refusedMsg(badSummon, "PlayerSummon of nothing is refused");
+  badSummon = skeleton; badSummon.count = MaxSummonCount+1;   refusedMsg(badSummon, "PlayerSummon past MaxSummonCount is refused");
+  auto cutSummon = encode(skeleton);
+  check(!decode(cutSummon.data(), cutSummon.size()-1), "truncated PlayerSummon is refused");
 
   // mobs (MP-24)
   MobState door{1, 120, 1, MobState::Cracked, MobTrigger::Trigger, 3, {}};

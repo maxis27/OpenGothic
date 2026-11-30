@@ -495,6 +495,8 @@ void GameScript::netGiveXp(int32_t xp) {
   if(pid==0)
     pid = killer->netOwner();
   Npc* to = w.netPlayer(pid);
+  if(to==nullptr && pid!=0)
+    return; // the summon of a player who has left (MP-34): nobody's kill
   if(to==nullptr || to==w.player()) {
     vm.call_function<void>(netGiveXpFn, xp);
     return;
@@ -1202,6 +1204,17 @@ int GameScript::invokeState(Npc* npc, Npc* oth, Npc* vic, ScriptFn fn) {
   ScopeVar self  (*vm.global_self(),   npc != nullptr ? npc->handlePtr() : nullptr);
   ScopeVar other (*vm.global_other(),  oth != nullptr ? oth->handlePtr() : nullptr);
   ScopeVar victim(*vm.global_victim(), vic != nullptr ? vic->handlePtr() : nullptr);
+  // a creature another player has summoned follows that player's character, not the host's hero: its states and
+  // perceptions (ZS_MM_Rtn_Summoned, ZS_MM_Attack) see that character as hero. Once that player is gone it follows
+  // nobody (it is its own hero): it stays, fights what comes and vanishes when its summon time is up (MP-34)
+  std::optional<ScopeVar<zenkit::INpc>> hero;
+  if(npc!=nullptr && npc->netOwner()!=0) {
+    Npc* summoner = world().netPlayer(npc->netOwner());
+    if(summoner==nullptr)
+      hero.emplace(*vm.global_hero(), npc->handlePtr());
+    else if(summoner!=world().player())
+      hero.emplace(*vm.global_hero(), summoner->handlePtr());
+    }
 
   auto* sym = vm.find_symbol_by_index(uint32_t(fn.ptr));
   int   ret = 0;
@@ -1975,14 +1988,29 @@ void GameScript::wld_spawnnpcrange(std::shared_ptr<zenkit::INpc> npcRef, int cls
     return;
 
   (void)lifeTime;
-  // a summon of a player's character: its kills give the experience to that player (MP-30)
-  const uint32_t netOwner = world().netPlayerId(*at);
+  if(Gothic::inst().isNetClient()) {
+    // a multiplayer client creates no npcs: the host spawns the creatures the hero's spell calls up (MP-34)
+    if(at==world().player() && count>0) {
+      NetProtocol::PlayerSummon s;
+      s.instance = uint32_t(clsId);
+      s.count    = uint8_t(std::min<int>(count,NetProtocol::MaxSummonCount));
+      world().addNetSummon(s);
+      }
+    return;
+    }
+  spawnNpcRange(*at,size_t(clsId),count);
+  }
+
+void GameScript::spawnNpcRange(Npc& at, size_t clsId, int count) {
+  // a summon of a player's character: it follows that character (invokeState) and its kills give the experience to
+  // that player (MP-30, MP-34)
+  const uint32_t netOwner = world().netPlayerId(at);
   for(int32_t i=0;i<count;++i) {
-    auto* npc = world().addNpc(size_t(clsId),at->position());
+    auto* npc = world().addNpc(clsId,at.position());
     if(npc==nullptr)
-      return; // a multiplayer client: the host spawns npcs
+      return;
     npc->setNetOwner(netOwner);
-    fixNpcPosition(*npc,at->rotation() + 360.f*float(i)/float(count),100);
+    fixNpcPosition(*npc,at.rotation() + 360.f*float(i)/float(count),100);
     }
   }
 

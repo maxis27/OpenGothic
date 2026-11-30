@@ -173,6 +173,10 @@ class GameScript final {
 
     void      onWldItemRemoved(const Item& itm);
     void      fixNpcPosition(Npc& npc, float angle0, float distBias);
+    // Spawns count npcs of instance clsId around at (Wld_SpawnNpcRange); in multiplayer the ones a player's character
+    // has summoned belong to that player (Npc::netOwner). Also for the creatures a client's hero has summoned, next to
+    // the host's copy of it (MP-34).
+    void      spawnNpcRange(Npc& at, size_t clsId, int count);
 
     void      eventPlayAni(Npc& npc, std::string_view ani);
 
