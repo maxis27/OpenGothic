@@ -217,6 +217,9 @@ class GameScript final {
     void  netGiveXp(int32_t xp);
     void  netMagicHurtNpc(std::shared_ptr<zenkit::INpc> slf, std::shared_ptr<zenkit::INpc> oth, int32_t damage);
     void  netChangeAttribute(Npc& npc, int atr, int val);
+    // multiplayer host: the scripts have changed how many items of instance another player's character has, which had
+    // before of them (MP-43)
+    void  netChangeItems(Npc& npc, size_t instance, size_t before);
     void  loadDialogOU();
 
     Item* findItem(zenkit::IItem* handle);

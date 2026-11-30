@@ -802,6 +802,19 @@ auto World::takeNetNotices() -> std::vector<std::pair<uint32_t,NetProtocol::Scri
   return std::exchange(netNotices, {});
   }
 
+void World::addNetItemChange(const Npc& npc, size_t instance, int64_t delta, bool byHero) {
+  auto session = Gothic::inst().netSession();
+  if(session==nullptr || !session->isHost() || delta==0 || instance==0 || instance>=uint32_t(-1))
+    return;
+  if(!isRemotePlayer(npc) || netItemChanges.size()>=MaxNetHits)
+    return;
+  netItemChanges.push_back({netPlayerId(npc), uint32_t(instance), delta, byHero});
+  }
+
+auto World::takeNetItemChanges() -> std::vector<NetItemChange> {
+  return std::exchange(netItemChanges, {});
+  }
+
 void World::addNetMagic(const NetProtocol::MagicHit& m) {
   if(netMagic.size()<MaxNetHits)
     netMagic.push_back(m);

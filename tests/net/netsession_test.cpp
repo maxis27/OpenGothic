@@ -123,16 +123,16 @@ void testInventoryChecks(Player& host, Player& diego, Player& milten, NetSession
   const auto diegoId = diego.session->playerId();
   const std::vector<Player*> all = {&host, &diego, &milten};
   std::vector<NetSession::Refused>      refused;
-  std::vector<NetSession::InventoryFix> fixes;
+  std::vector<NetSession::InventoryChange> changes;
   std::optional<NetSession::PlayerInventory> hostInv, miltenInv;
-  auto collect = [&](bool takeFixes) {
+  auto collect = [&](bool takeChanges) {
     for(auto& r:host.session->checkInventories())
       refused.push_back(r);
     if(auto i = host.session->takeInventory(diegoId, Always))   hostInv   = i;
     if(auto i = milten.session->takeInventory(diegoId, Always)) miltenInv = i;
-    if(takeFixes)
-      for(auto& f:diego.session->takeInventoryFixes())
-        fixes.push_back(f);
+    if(takeChanges)
+      for(auto& f:diego.session->takeInventoryChanges())
+        changes.push_back(f);
     };
   // both have the one sent last
   auto arrived = [&]{ return hostInv && miltenInv && miltenInv->time==hostInv->time; };
@@ -144,7 +144,7 @@ void testInventoryChecks(Player& host, Player& diego, Player& milten, NetSession
     };
   while(milten.session->takeInventory(diegoId, Always)) {}
 
-  // more of an item than the character had: the others get as many as it had, the player a fix
+  // more of an item than the character had: the others get as many as it had, the player a change
   auto cheat = inv;
   cheat.items[0].count += 4;
   check(send(cheat), "client sends an inventory with items from nowhere");
@@ -153,23 +153,23 @@ void testInventoryChecks(Player& host, Player& diego, Player& milten, NetSession
         "the host takes the items from nowhere out of the inventory before it keeps it and sends it on");
   check(refused.size()==1 && refused[0].playerId==diegoId && refused[0].item==NetSession::ItemCount{inv.items[0].instance, 4},
         "the host reports what it has taken out");
-  // the player hasn't applied the fix yet: another inventory with them gets no second fix
+  // the player hasn't applied the change yet: another inventory with them gets no second one
   settle(all, 20);
   cheat.items.pop_back();
-  check(send(cheat), "client sends another inventory before it applies the fix");
+  check(send(cheat), "client sends another inventory before it applies the change");
   ok = runUntil(all, [&]{ collect(false); return arrived(); });
   check(ok && hostInv->items.size()==2 && hostInv->items[0]==inv.items[0], "the next one is cut down too");
   settle(all, 20);
   collect(true);
-  check(fixes.size()==1 && fixes[0].seq==1 && fixes[0].items==std::vector<NetSession::ItemCount>{{inv.items[0].instance, 4}},
-        "the player gets one fix, with what it can't have");
-  // with the fix applied, nothing more is taken out
+  check(changes.size()==1 && changes[0].seq==1 && changes[0].removed==std::vector<NetSession::ItemCount>{{inv.items[0].instance, 4}},
+        "the player gets one change, with what it can't have");
+  // with the change applied, nothing more is taken out
   refused.clear();
   auto fixed = inv;
   fixed.items.pop_back();
   check(send(fixed), "client sends its fixed inventory");
   ok = runUntil(all, [&]{ collect(true); return arrived(); });
-  check(ok && hostInv->items==fixed.items && hostInv->fixSeq==1 && refused.empty() && fixes.size()==1,
+  check(ok && hostInv->items==fixed.items && hostInv->changeSeq==1 && refused.empty() && changes.size()==1,
         "a fixed inventory is kept as it is");
 
   // what the host gives may come, once
@@ -181,9 +181,9 @@ void testInventoryChecks(Player& host, Player& diego, Player& milten, NetSession
   check(ok && hostInv->items==given.items && refused.empty(), "what the host gave is kept");
   given.items.back().count = 3;
   check(send(given), "client sends an inventory with one more than the host gave");
-  ok = runUntil(all, [&]{ collect(true); return arrived() && fixes.size()>=2; });
-  check(ok && hostInv->items.back().count==2 && fixes.size()==2 && fixes[1].seq==2 &&
-        fixes[1].items==std::vector<NetSession::ItemCount>{{900, 1}}, "one more than given is taken out again");
+  ok = runUntil(all, [&]{ collect(true); return arrived() && changes.size()>=2; });
+  check(ok && hostInv->items.back().count==2 && changes.size()==2 && changes[1].seq==2 &&
+        changes[1].removed==std::vector<NetSession::ItemCount>{{900, 1}}, "one more than given is taken out again");
   given.items.back().count = 2;
   check(send(given), "client sends its fixed inventory again");
   ok = runUntil(all, [&]{ collect(true); return arrived(); });
@@ -227,6 +227,39 @@ void testInventoryChecks(Player& host, Player& diego, Player& milten, NetSession
     });
   check(ok && lootAns[0]==NetSession::LootTaken{30, 902, 3, 1} && milten.session->takeLootAnswers().empty(),
         "the answer to a loot reaches only its player");
+
+  // the host's world takes items from diego's character and gives it some (MP-43): another player loots it, an npc
+  // robs it; the character has what fixed has now
+  refused.clear();
+  changes.clear();
+  auto taken = host.session->changePlayerItems(diegoId, {{600, 1}, {500, 5}, {901, 1}}, {{950, 4}});
+  check(taken==std::vector<NetSession::ItemCount>{{500, fixed.items[0].count}, {600, 1}},
+        "the host takes as many as the character has");
+  check(milten.session->changePlayerItems(diegoId, {{500, 1}}, {}).empty(), "a client changes nobody's items");
+  check(send(fixed), "client sends an inventory before it has the host's change");
+  ok = runUntil(all, [&]{ collect(false); return arrived(); });
+  check(ok && hostInv->items.empty() && refused.size()==2,
+        "an inventory sent before the change loses what the host has taken");
+  settle(all, 20);
+  collect(true);
+  check(changes.size()==1 && changes[0].seq==3 && changes[0].removed==taken &&
+        changes[0].added==std::vector<NetSession::ItemCount>{{950, 4}},
+        "the player gets one change, with what is taken and what is given");
+  refused.clear();
+  auto changed = fixed;
+  changed.items = {{950, 4, false, 0}};
+  check(send(changed), "client sends its inventory with the change applied");
+  ok = runUntil(all, [&]{ collect(true); return arrived(); });
+  check(ok && hostInv->items==changed.items && hostInv->changeSeq==3 && refused.empty() && changes.size()==1,
+        "what the host has given is kept, nothing more is taken");
+  // given back, for what follows
+  host.session->changePlayerItems(diegoId, {}, taken);
+  ok = runUntil(all, [&]{ collect(true); return changes.size()>=2; });
+  auto restored = fixed;
+  restored.items.push_back({950, 4, false, 0});
+  check(ok && send(restored), "client sends its inventory with the items given back");
+  ok = runUntil(all, [&]{ collect(true); return arrived(); });
+  check(ok && hostInv->items==restored.items && hostInv->changeSeq==4 && refused.empty(), "what is given back is kept");
   }
 
 // diego's character is at 110,200,300 (its last state), milten's at 7,8,9 (spawned there, no state)

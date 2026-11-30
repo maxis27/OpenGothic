@@ -2343,16 +2343,22 @@ int GameScript::npc_getinvitembyslot(std::shared_ptr<zenkit::INpc> npcRef, int c
 
 int GameScript::npc_removeinvitem(std::shared_ptr<zenkit::INpc> npcRef, int itemId) {
   auto npc = findNpc(npcRef);
-  if(npc!=nullptr)
+  if(npc!=nullptr) {
+    const size_t before = npc->itemCount(uint32_t(itemId));
     npc->delItem(uint32_t(itemId),1);
+    netChangeItems(*npc,size_t(uint32_t(itemId)),before);
+    }
   return 0;
   }
 
 int GameScript::npc_removeinvitems(std::shared_ptr<zenkit::INpc> npcRef, int itemId, int amount) {
   auto npc = findNpc(npcRef);
 
-  if(npc!=nullptr && amount>0)
+  if(npc!=nullptr && amount>0) {
+    const size_t before = npc->itemCount(uint32_t(itemId));
     npc->delItem(uint32_t(itemId),uint32_t(amount));
+    netChangeItems(*npc,size_t(uint32_t(itemId)),before);
+    }
 
   return 0;
   }
@@ -2471,6 +2477,14 @@ void GameScript::netChangeAttribute(Npc& npc, int atr, int val) {
   c.attribute = atr==ATR_HITPOINTS ? NetProtocol::Attribute::HitPoints : NetProtocol::Attribute::Mana;
   c.value     = std::clamp(val,-NetProtocol::MaxAttributeChange,NetProtocol::MaxAttributeChange);
   w.addNetAttributeChange(c);
+  }
+
+void GameScript::netChangeItems(Npc& npc, size_t instance, size_t before) {
+  // multiplayer host: a client keeps its character's inventory, the host's copy only shows it (MP-23); what the host's
+  // scripts take from it or give it (an npc robbing a felled player) is done by the player too (MP-43)
+  const size_t after = npc.itemCount(instance);
+  if(after!=before)
+    world().addNetItemChange(npc, instance, int64_t(after)-int64_t(before));
   }
 
 bool GameScript::npc_isonfp(std::shared_ptr<zenkit::INpc> npcRef, std::string_view val) {
@@ -2847,8 +2861,14 @@ int GameScript::npc_gettrueguild(std::shared_ptr<zenkit::INpc> npcRef) {
 
 void GameScript::npc_clearinventory(std::shared_ptr<zenkit::INpc> npcRef) {
   auto npc = findNpc(npcRef);
-  if(npc!=nullptr)
-    npc->clearInventory();
+  if(npc==nullptr)
+    return;
+  std::map<size_t,size_t> before;
+  for(auto i = npc->inventory().iterator(Inventory::T_Inventory); i.isValid(); ++i)
+    before[i->clsId()] += i.count();
+  npc->clearInventory();
+  for(auto& [cls,n]:before)
+    netChangeItems(*npc,cls,n);
   }
 
 int GameScript::npc_getattitude(std::shared_ptr<zenkit::INpc> aRef, std::shared_ptr<zenkit::INpc> bRef) {
@@ -3468,8 +3488,10 @@ void GameScript::log_addentry(std::string_view topicName, std::string_view entry
 void GameScript::equipitem(std::shared_ptr<zenkit::INpc> npcRef, int cls) {
   auto self = findNpc(npcRef);
   if(self!=nullptr) {
-    if(self->itemCount(uint32_t(cls))==0)
+    if(self->itemCount(uint32_t(cls))==0) {
       self->addItem(uint32_t(cls),1);
+      netChangeItems(*self,size_t(uint32_t(cls)),0);
+      }
     self->useItem(uint32_t(cls),Item::NSLOT,true);
     }
   }
@@ -3477,7 +3499,9 @@ void GameScript::equipitem(std::shared_ptr<zenkit::INpc> npcRef, int cls) {
 void GameScript::createinvitem(std::shared_ptr<zenkit::INpc> npcRef, int itemInstance) {
   auto self = findNpc(npcRef);
   if(self!=nullptr) {
+    const size_t before = self->itemCount(uint32_t(itemInstance));
     Item* itm = self->addItem(uint32_t(itemInstance),1);
+    netChangeItems(*self,size_t(uint32_t(itemInstance)),before);
     storeItem(itm);
     }
   }
@@ -3485,7 +3509,9 @@ void GameScript::createinvitem(std::shared_ptr<zenkit::INpc> npcRef, int itemIns
 void GameScript::createinvitems(std::shared_ptr<zenkit::INpc> npcRef, int itemInstance, int amount) {
   auto self = findNpc(npcRef);
   if(self!=nullptr && amount>0) {
+    const size_t before = self->itemCount(uint32_t(itemInstance));
     Item* itm = self->addItem(uint32_t(itemInstance),size_t(amount));
+    netChangeItems(*self,size_t(uint32_t(itemInstance)),before);
     storeItem(itm);
     }
   }

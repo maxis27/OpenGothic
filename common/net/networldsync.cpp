@@ -542,15 +542,24 @@ void checkInventories(NetSession& session, World& world) {
   }
 
 // client: removes from the local hero what the host has found it can't have (MP-36): items its scripts have made, or
-// a modified game
-void receiveInventoryFixes(NetSession& session, World& world) {
+// a modified game; or what another player or the host's scripts have taken from it, and adds what they gave (MP-43)
+void receiveInventoryChanges(NetSession& session, World& world) {
   auto& pl = *world.player();
-  for(auto& f:session.takeInventoryFixes()) {
-    for(auto& it:f.items) {
+  for(auto& f:session.takeInventoryChanges()) {
+    for(auto& it:f.removed) {
       const size_t n = std::min<size_t>(it.count, pl.inventory().itemCount(it.instance));
       if(n>0)
         pl.delItem(it.instance, uint32_t(n));
-      Log::i("multiplayer: the host has taken back ", n, " of item ", it.instance, " it hasn't given");
+      Log::i("multiplayer: the host has taken away ", n, " of item ", it.instance);
+      }
+    // what the host's scripts have given the hero (MP-43)
+    for(auto& it:f.added) {
+      if(!isItemInstance(world, it.instance)) {
+        Log::e("multiplayer: unknown item ", it.instance, " given by the host");
+        continue;
+        }
+      pl.addItem(it.instance, it.count);
+      Log::i("multiplayer: the host has given ", it.count, " of item ", it.instance);
       }
     }
   }
@@ -1120,16 +1129,13 @@ bool hostTake(NetSession& session, World& world, Npc& npc, const NetSession::Pla
   return true;
   }
 
-// host: takes items from a felled or dead npc for the character of another player, as many as the npc still has (MP-36)
+// host: takes items from a felled or dead npc for the character of another player, as many as the npc still has
+// (MP-36); from another player's felled character as many as the host knows that player has, who loses them (MP-43)
 NetSession::LootTaken hostLoot(NetSession& session, World& world, Npc& npc, const NetSession::PlayerItem& e) {
   NetSession::LootTaken ret = {e.item, e.instance, e.count, 0};
   Npc* from = world.netEntities().npc(NetEntityId{e.item});
   if(from==nullptr || from==&npc)
     return ret;
-  if(from->isPlayer() || world.isRemotePlayer(*from)) {
-    Log::i("multiplayer: ", npc.displayName(), " can't take items from another player");
-    return ret; // their items are their own players'
-    }
   if(!from->isDown()) {
     Log::i("multiplayer: ", npc.displayName(), " can't take items from ", from->displayName(), ", who stands");
     return ret;
@@ -1139,13 +1145,57 @@ NetSession::LootTaken hostLoot(NetSession& session, World& world, Npc& npc, cons
     return ret;
     }
   const size_t have = from->inventory().itemCount(e.instance);
-  ret.granted = uint32_t(std::min<size_t>(have, e.count));
+  if(world.isRemotePlayer(*from)) {
+    // what its player has: the host's copy only shows it
+    auto taken = session.changePlayerItems(world.netPlayerId(*from), {{e.instance, e.count}}, {});
+    ret.granted = taken.empty() ? 0 : std::min(taken[0].count, e.count);
+    if(ret.granted>0)
+      from->delItem(e.instance, uint32_t(std::min<size_t>(have, ret.granted)));
+    } else {
+    // an npc, or the host's own hero
+    ret.granted = uint32_t(std::min<size_t>(have, e.count));
+    if(ret.granted>0)
+      from->delItem(e.instance, ret.granted);
+    }
   if(ret.granted==0)
     return ret;
-  from->delItem(e.instance, ret.granted);
   // the player puts them into its own inventory, which its copies get with its next PlayerInventory (MP-23)
   session.grantItems(e.playerId, e.instance, ret.granted);
+  if(from->isPlayer() || world.isRemotePlayer(*from))
+    Log::i("multiplayer: ", npc.displayName(), " has taken ", ret.granted, " items from ", from->displayName());
   return ret;
+  }
+
+// host: what the host's world has changed in the inventories of the other players' characters goes to their players
+// (MP-43): items its scripts have taken or given, items the host's hero has taken from a felled character
+void sendItemChanges(NetSession& session, World& world) {
+  struct Change {
+    std::vector<NetProtocol::ItemCount> take, give;
+    };
+  std::map<uint32_t,Change> changes;
+  for(auto& c:world.takeNetItemChanges()) {
+    const uint32_t n = uint32_t(std::min<uint64_t>(uint64_t(c.delta<0 ? -c.delta : c.delta), NetProtocol::MaxInventoryCount));
+    if(!c.byHero) {
+      auto& ch = changes[c.playerId];
+      (c.delta<0 ? ch.take : ch.give).push_back({c.instance, n});
+      continue;
+      }
+    // the hero has taken them from the copy already: what the player turns out not to have goes back
+    auto taken = session.changePlayerItems(c.playerId, {{c.instance, n}}, {});
+    const uint32_t got = taken.empty() ? 0 : std::min(taken[0].count, n);
+    if(got<n) {
+      auto& pl = *world.player();
+      const size_t back = std::min<size_t>(n-got, pl.inventory().itemCount(c.instance));
+      if(back>0) {
+        pl.delItem(c.instance, uint32_t(back));
+        if(auto r = world.remotePlayer(c.playerId))
+          r->addItem(c.instance, back);
+        }
+      Log::i("multiplayer: the hero gives back ", back, " items the other player hasn't got");
+      }
+    }
+  for(auto& [pid,c]:changes)
+    session.changePlayerItems(pid, c.take, c.give);
   }
 
 // host: puts down what another player has dropped where the player dropped it; the clients get it as an entity
@@ -1941,6 +1991,7 @@ void NetWorldSync::tick(NetSession* session, World& world) {
     world.takeNetHits(); // nobody to send them to
     world.takeNetNotices();
     world.takeNetMagic();
+    world.takeNetItemChanges();
     world.takeNetAttributeChanges();
     world.takeNetSummons();
     world.takeNetStatShift();
@@ -1959,13 +2010,14 @@ void NetWorldSync::tick(NetSession* session, World& world) {
     sendNpcStates(*session, world);
     sendNpcAttacks(*session, world);
     receivePlayerMobs(*session, world); // before sendMobs: the players' changes go out with it
+    sendItemChanges(*session, world); // before the check: the inventories on their way lose what is taken
     checkInventories(*session, world); // after the takes: what they gave may be in the inventories
     sendMobs(*session, world);
     sendMovers(*session, world);
     } else {
     sendStatChanges(*session, world); // first: what follows comes from the host
     tickClient(*session, world);
-    receiveInventoryFixes(*session, world); // before sendInventory: it tells the host they are applied
+    receiveInventoryChanges(*session, world); // before sendInventory: it tells the host they are applied
     receiveAnswers(*session, world);
     receiveLootAnswers(*session, world);
     receiveNpcs(*session, world);

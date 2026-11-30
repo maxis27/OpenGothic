@@ -3814,6 +3814,8 @@ void Npc::addItem(size_t id, Npc &from, size_t count) {
   const size_t before = invent.itemCount(id);
   Inventory::transfer(invent,from.invent,&from,id,count,owner);
   const size_t taken = invent.itemCount(id)-std::min(before,invent.itemCount(id));
+  // multiplayer host: what another player's character loses goes to its player (MP-43)
+  owner.addNetItemChange(from, id, -int64_t(taken), isPlayer());
   // the host owns what npcs have (MP-36): what the local hero of a client takes from one is sent to it
   if(!isPlayer() || taken==0 || !Gothic::inst().isNetClient())
     return;
