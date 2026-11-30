@@ -416,7 +416,7 @@ void McpServer::sendResponse(intptr_t sock, int code, std::string_view status, s
   if(code==405)
     resp += "Allow: POST\r\n";
   if(!body.empty())
-    resp += "Content-Type: application/json\r\n";
+    resp += "Content-Type: application/json; charset=utf-8\r\n";
   resp += "Content-Length: " + std::to_string(body.size()) + "\r\n";
   resp += "Connection: close\r\n\r\n";
   resp += body;

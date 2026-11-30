@@ -314,7 +314,8 @@ void McpGameTools::setupTools() {
       "Player character: position, rotation, attributes, experience, weapon mode, body state, focused object.",
       noArgs, &McpGameTools::getPlayer);
   add("list_npcs",
-      "NPCs near the player, nearest first. The returned id can be passed to get_inventory and turn.",
+      "NPCs near the player, nearest first. The returned id can be passed to get_inventory and turn; "
+      "ids change when NPCs are added or removed (spawn, death), so list again after that.",
       R"({"type":"object","properties":{)"
       R"("radius":{"type":"number","description":"Search radius in cm, default 3000"},)"
       R"("name":{"type":"string","description":"Case-insensitive substring of display name or instance name"},)"
