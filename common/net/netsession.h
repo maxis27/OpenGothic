@@ -184,19 +184,14 @@ class NetSession final {
     // takePlayerMobs, the inventories go to the others.
     // Returns what was refused: the items of an inventory the character can't have, and Drops and Puts of items it
     // hasn't got.
-    // A refused Put names its mob: the player's world has the items in it, the host's hasn't (sendMobTo).
     struct Refused {
       PlayerId  playerId = NoPlayer;
       ItemCount item;
-      WorldId   world    = NetProtocol::NoWorld; // Put: the world of the mob
-      uint32_t  mob      = 0;
       };
     auto     checkInventories() -> std::vector<Refused>;
     // Client: the host's fixes of the player's inventory received since the last call, oldest first. The player
     // removes their items from its character before it sends its inventory again: that inventory tells the host so.
     auto     takeInventoryFixes() -> std::vector<InventoryFix>;
-    // Host: sends player pid a mob of its world as the host has it, after its Put was refused. Ignored on a client.
-    void     sendMobTo(PlayerId pid, const NetProtocol::MobState& m);
     // Host: the answer to a Loot of player pid. Ignored on a client and for players not in the session.
     void     answerLoot(PlayerId pid, const LootTaken& answer);
     // Client: the host's answers to this player's Loots since the last call, oldest first.
