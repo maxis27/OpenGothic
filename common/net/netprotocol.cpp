@@ -234,6 +234,7 @@ void write(Writer& w, const NpcStates& m) {
     w.u32(uint32_t(n.hp));
     w.u8 (n.walkMode);
     w.u8 (n.weaponState);
+    w.u32(n.spell);
     w.u8 (uint8_t(anims));
     for(size_t a=0; a<anims; ++a)
       w.str(n.anims[a], MaxAnimNameLength);
@@ -387,6 +388,29 @@ void write(Writer& w, const AttributeChange& m) {
   w.u32(uint32_t(m.value));
   }
 
+void write(Writer& w, const NpcAttack& m) {
+  w.u8 (uint8_t(MsgType::NpcAttack));
+  w.u16(m.world);
+  w.u32(m.entityId);
+  w.u32(m.time);
+  w.u32(m.target);
+  w.u8 (uint8_t(m.move));
+  w.f32(m.dx);
+  w.f32(m.dy);
+  w.f32(m.dz);
+  w.u32(m.spell);
+  w.u8 (m.level);
+  }
+
+void write(Writer& w, const PlayerSummon& m) {
+  w.u8 (uint8_t(MsgType::PlayerSummon));
+  w.u32(m.playerId);
+  w.u32(m.entityId);
+  w.u16(m.world);
+  w.u32(m.instance);
+  w.u8 (m.count);
+  }
+
 bool readI32(Reader& r, int32_t& v) {
   uint32_t x = 0;
   if(!r.u32(x))
@@ -454,6 +478,27 @@ std::optional<Message> readAttributeChange(Reader& r) {
      !readI32(r, m.value) || m.value==0 || m.value<-MaxAttributeChange || m.value>MaxAttributeChange || !r.atEnd())
     return std::nullopt;
   m.attribute = Attribute(atr);
+  return m;
+  }
+
+std::optional<Message> readNpcAttack(Reader& r) {
+  NpcAttack m;
+  uint8_t   move = 0;
+  if(!r.u16(m.world) || m.world==NoWorld || !r.u32(m.entityId) || m.entityId==0 || !r.u32(m.time) ||
+     !r.u32(m.target) || !r.u8(move) || (move!=uint8_t(AttackMove::Shoot) && move!=uint8_t(AttackMove::Cast)) ||
+     !r.f32(m.dx) || !r.f32(m.dy) || !r.f32(m.dz) || !r.u32(m.spell) || !r.u8(m.level) || !r.atEnd())
+    return std::nullopt;
+  m.move = AttackMove(move);
+  if(m.move==AttackMove::Cast ? (m.spell==0 || m.level<1 || m.level>MaxSpellLevel) : (m.spell!=0 || m.level!=0))
+    return std::nullopt;
+  return m;
+  }
+
+std::optional<Message> readPlayerSummon(Reader& r) {
+  PlayerSummon m;
+  if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u16(m.world) || m.world==NoWorld ||
+     !r.u32(m.instance) || m.instance==0 || !r.u8(m.count) || m.count<1 || m.count>MaxSummonCount || !r.atEnd())
+    return std::nullopt;
   return m;
   }
 
@@ -780,7 +825,7 @@ std::optional<Message> readNpcStates(Reader& r) {
     if(!r.u32(n.entityId) || n.entityId==0 ||
        !r.f32(n.x) || !r.f32(n.y) || !r.f32(n.z) || !r.f32(n.rotation) ||
        !r.u32(n.bodyState) || !r.u32(hp) || int32_t(hp)<0 ||
-       !r.u8(n.walkMode) || !r.u8(n.weaponState) || !r.u8(anims) || anims>MaxNpcAnims)
+       !r.u8(n.walkMode) || !r.u8(n.weaponState) || !r.u32(n.spell) || !r.u8(anims) || anims>MaxNpcAnims)
       return std::nullopt;
     n.hp = int32_t(hp);
     n.anims.resize(anims);
@@ -845,6 +890,8 @@ std::optional<Message> NetProtocol::decode(const uint8_t* data, size_t size) {
     case MsgType::MoverState:   return readMoverState(r);
     case MsgType::MagicHit:     return readMagicHit(r);
     case MsgType::AttributeChange: return readAttributeChange(r);
+    case MsgType::NpcAttack:    return readNpcAttack(r);
+    case MsgType::PlayerSummon: return readPlayerSummon(r);
     }
   return std::nullopt;
   }

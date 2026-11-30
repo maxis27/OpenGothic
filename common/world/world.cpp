@@ -820,6 +820,15 @@ auto World::takeNetAttributeChanges() -> std::vector<NetProtocol::AttributeChang
   return std::exchange(netAttributeChanges, {});
   }
 
+void World::addNetSummon(const NetProtocol::PlayerSummon& s) {
+  if(netSummons.size()<MaxNetHits)
+    netSummons.push_back(s);
+  }
+
+auto World::takeNetSummons() -> std::vector<NetProtocol::PlayerSummon> {
+  return std::exchange(netSummons, {});
+  }
+
 void World::addNetStatShift(const NetProtocol::Stats& before, const NetProtocol::Stats& after) {
   auto add = [](auto& to, const auto& b, const auto& a) {
     for(size_t i=0; i<to.size(); ++i)

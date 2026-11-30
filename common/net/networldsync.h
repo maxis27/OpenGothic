@@ -34,7 +34,13 @@ class World;
 //    the ones of the world's startup scripts (World::addNpc); an npc the host no longer has is removed (MP-19).
 //    They run no AI (NetProxy): the host sends what its npcs near each player do (NpcStates: position, walk
 //    mode, weapon, the animations playing, so routines as much as walks and blows), changes only, and the
-//    clients play it back like the players' characters (MP-20);
+//    clients play it back like the players' characters (MP-20). The arrows the host's npcs shoot and the spells they
+//    emit are sent as they fly (NpcAttack) and fired again by the clients' npcs when their playback reaches that
+//    moment; only the host's deal damage. An npc holding a spell holds the same rune in the clients' worlds (MP-34);
+//  - a client's scripts summon no creatures of their own: what the hero's spell calls up (Wld_SpawnNpcRange) is spawned
+//    by the host next to its copy of the hero, as that player's (Npc::netOwner). A summon follows the character of the
+//    player who summoned it, not the host's hero (hero is that character in its scripts), and the experience for its
+//    kills is that player's (MP-34);
 //  - the items on the ground are the host's too (MP-22): the clients have only the ones it spawns, none of their own
 //    (World::addItem). A player picking one up asks the host, which grants it to the first one only and despawns it
 //    for everyone; until then the item is held aside. What a player drops (a weapon falling from its hand too) is
@@ -104,6 +110,8 @@ namespace NetWorldSync {
     std::map<uint32_t,uint64_t> deadSince;
     // host: the latest change of the stats of each player's character applied (PlayerStats::ack), by player
     std::map<uint32_t,uint32_t> statAcks;
+    // host: the attacks each npc had started (Npc::attackCount) when they were last looked at, by entity id (MP-34)
+    std::map<uint32_t,uint32_t> npcAttacks;
 
     // host: the players are on their way to another world (MP-31); when they were last told to gather at a passage
     bool                        leaving      = false;

@@ -26,12 +26,12 @@ bool npcChanged(const NpcState& a, const NpcState& b) {
     turn = 360.f-turn;
   return std::fabs(a.x-b.x)>Move || std::fabs(a.y-b.y)>Move || std::fabs(a.z-b.z)>Move || turn>Turn ||
          a.bodyState!=b.bodyState || a.hp!=b.hp || a.walkMode!=b.walkMode || a.weaponState!=b.weaponState ||
-         a.anims!=b.anims;
+         a.spell!=b.spell || a.anims!=b.anims;
   }
 
 // bytes of one npc in an NpcStates packet
 size_t npcStateSize(const NpcState& n) {
-  size_t sz = 4*7 + 3;
+  size_t sz = 4*8 + 3;
   for(size_t i=0; i<n.anims.size() && i<MaxNpcAnims; ++i)
     sz += 2 + std::min(n.anims[i].size(), MaxAnimNameLength);
   return sz;
@@ -673,6 +673,47 @@ auto NetSession::takeNpcStates() -> std::vector<NpcState> {
   return std::exchange(npcStates, {});
   }
 
+void NetSession::sendNpcAttack(const NpcAttack& a, float x, float y, float z) {
+  if(!server || st!=State::Online || a.entityId==0 || worlds.count(a.world)==0)
+    return;
+  NpcAttack msg = a;
+  msg.time = uint32_t(nowMs()-startTime);
+  for(auto& [peer,pid]:peers) {
+    if(pid==NoPlayer || playerWorld(pid)!=a.world)
+      continue;
+    // like setNpcStates: near where the player last said its character is, else where the host spawned it
+    float px = 0, py = 0, pz = 0;
+    if(auto s = playerState(pid)) {
+      px = s->x; py = s->y; pz = s->z;
+      }
+    else if(auto av = avatar(pid)) {
+      px = av->x; py = av->y; pz = av->z;
+      }
+    else
+      continue;
+    const float dx = x-px, dy = y-py, dz = z-pz;
+    if(dx*dx+dy*dy+dz*dz<=NpcViewDistance*NpcViewDistance)
+      send(peer, msg);
+    }
+  }
+
+auto NetSession::takeNpcAttacks() -> std::vector<NpcAttack> {
+  return std::exchange(npcAttacks, {});
+  }
+
+bool NetSession::sendSummon(const PlayerSummon& s) {
+  if(server || st!=State::Online || s.entityId==0 || s.instance==0 || s.count<1 || s.count>MaxSummonCount)
+    return false;
+  PlayerSummon msg = s;
+  msg.playerId = self;
+  send(hostPeer, msg);
+  return true;
+  }
+
+auto NetSession::takeSummons() -> std::vector<PlayerSummon> {
+  return std::exchange(summons, {});
+  }
+
 void NetSession::clearWorld() {
   players.clear();
   avatars.clear();
@@ -707,6 +748,8 @@ void NetSession::clearWorld() {
   notices.clear();
   magicHits.clear();
   attributeChanges.clear();
+  npcAttacks.clear();
+  summons.clear();
   }
 
 void NetSession::forgetPlayer(PlayerId id) {
@@ -720,6 +763,7 @@ void NetSession::forgetPlayer(PlayerId id) {
   statsSent.erase(id);
   std::erase_if(statChanges,[id](const PlayerStatChange& c){ return c.playerId==id; });
   std::erase_if(attributeChanges,[id](const AttributeChange& c){ return c.playerId==id; });
+  std::erase_if(summons,    [id](const PlayerSummon& e){ return e.playerId==id; });
   std::erase_if(attacks,    [id](const PlayerAttack& a){ return a.playerId==id; });
   std::erase_if(itemEvents, [id](const PlayerItem&   e){ return e.playerId==id; });
   std::erase_if(mobEvents,  [id](const PlayerMob&    e){ return e.playerId==id; });
@@ -822,6 +866,17 @@ void NetSession::hostEvent(const NetTransport::Event& e) {
     AttributeChange m = *c;
     m.playerId = from;
     attributeChanges.push_back(m);
+    return;
+    }
+  if(auto c = std::get_if<PlayerSummon>(&*msg)) {
+    // a player summons only next to its own character, in the world it is in
+    auto av = avatars.find(from);
+    if(av==avatars.end() || av->second.entityId!=c->entityId || c->world!=playerWorld(from) ||
+       summons.size()>=MaxPending)
+      return;
+    PlayerSummon m = *c;
+    m.playerId = from;
+    summons.push_back(m);
     return;
     }
   if(auto p = std::get_if<PlayerPortal>(&*msg)) {
@@ -1083,6 +1138,11 @@ void NetSession::clientEvent(const NetTransport::Event& e) {
   if(auto m = std::get_if<DespawnEntity>(&*msg)) {
     if(st==State::Online && m->world==curWorld && worlds[curWorld].entities.erase(m->entityId)>0)
       ++entityVersion;
+    return;
+    }
+  if(auto m = std::get_if<NpcAttack>(&*msg)) {
+    if(st==State::Online && m->world==curWorld && npcAttacks.size()<MaxPending)
+      npcAttacks.push_back(*m);
     return;
     }
   if(auto m = std::get_if<NpcStates>(&*msg)) {

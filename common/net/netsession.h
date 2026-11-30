@@ -264,6 +264,24 @@ class NetSession final {
     // Client: the npc states received from the host since the last call, oldest first.
     auto     takeNpcStates() -> std::vector<NpcState>;
 
+    // Shots and spells of the npcs of the host's world, and the creatures the players summon (MP-34). The host runs the
+    // npcs: their animations come with NpcStates, their arrows and spells with NpcAttack, for the clients to fire them
+    // again. A client's scripts create no npcs: the creatures its player's spell calls up are spawned by the host.
+    using NpcAttack    = NetProtocol::NpcAttack;
+    using PlayerSummon = NetProtocol::PlayerSummon;
+    // Host: an npc at x,y,z of its world a.world has shot or emitted a spell (time is filled in here). Sent to every client
+    // whose player is in that world and whose character is within NpcViewDistance of it, as setNpcStates picks them.
+    // Ignored on a client and for worlds not attached.
+    void     sendNpcAttack(const NpcAttack& a, float x, float y, float z);
+    // Client: the npc attacks of its world received from the host since the last call, oldest first.
+    auto     takeNpcAttacks() -> std::vector<NpcAttack>;
+    // Client: the scripts of its world have summoned creatures next to this player's character (playerId is filled in
+    // here); false when offline, on the host, and for a count out of 1..MaxSummonCount.
+    bool     sendSummon(const PlayerSummon& s);
+    // Host: the summons the clients have sent since the last call, oldest first; only next to the player's own
+    // character, in the world it is in.
+    auto     takeSummons() -> std::vector<PlayerSummon>;
+
     // Mobs of the host's world: doors, chests, levers, ... (MP-24). The host owns them: every player's character uses
     // the mobs of its own world, a client sends what its character did with them to the host, and the host sends every
     // change of its mobs to the clients.
@@ -400,6 +418,8 @@ class NetSession final {
     std::vector<ScriptNotice>                        notices;
     std::vector<MagicHit>                            magicHits;
     std::vector<AttributeChange>                     attributeChanges;
+    std::vector<NpcAttack>                           npcAttacks;
+    std::vector<PlayerSummon>                        summons;
     // host: what each client has been sent of each npc; client: the npc states not taken yet
     struct NpcSent {
       NpcState st;

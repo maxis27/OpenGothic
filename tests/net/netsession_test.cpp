@@ -164,6 +164,25 @@ void testNpcStates(Player& host, Player& diego, Player& milten) {
     if(s.entityId>=1000 && s.entityId<1300)
       seen[s.entityId-1000] = true;
   check(std::count(seen.begin(), seen.end(), true)==300, "many npc states are split into packets and all arrive");
+
+  // an npc's arrow reaches the clients near it, with the host's clock (MP-34)
+  const auto w = host.session->worldId();
+  host.session->sendNpcAttack({w, 50, 0, 15, NetProtocol::AttackMove::Shoot, 1, 0, 0, 0, 0}, near.x, near.y, near.z);
+  host.session->sendNpcAttack({w, 51, 0, 0, NetProtocol::AttackMove::Shoot, 1, 0, 0, 0, 0}, far.x, far.y, far.z);
+  diego.session->sendNpcAttack({w, 52, 0, 0, NetProtocol::AttackMove::Shoot, 1, 0, 0, 0, 0}, near.x, near.y, near.z);
+  std::vector<NetSession::NpcAttack> diegoShots, miltenShots;
+  bool ok = runUntil({&host,&diego,&milten}, [&]{
+    for(auto& a:diego.session->takeNpcAttacks())  diegoShots.push_back(a);
+    for(auto& a:milten.session->takeNpcAttacks()) miltenShots.push_back(a);
+    return !diegoShots.empty() && !miltenShots.empty();
+    });
+  check(ok && diegoShots.size()==1 && miltenShots.size()==1, "an npc's shot reaches the clients near it");
+  if(!diegoShots.empty())
+    check(diegoShots[0].entityId==50 && diegoShots[0].target==15 && diegoShots[0].time>0 &&
+          diegoShots[0].move==NetProtocol::AttackMove::Shoot, "an npc's shot arrives intact");
+  runUntil({&host,&diego,&milten}, [&]{ return false; });
+  check(diego.session->takeNpcAttacks().empty() && host.session->takeNpcAttacks().empty(),
+        "shots of npcs out of view are not sent, clients send none");
   }
 
 void testSession(uint16_t port) {
@@ -710,6 +729,24 @@ void testSession(uint16_t port) {
   check(ok && heals.size()==1 && heals[0].playerId==diegoId && heals[0].target==21 && heals[0].value==40,
         "a heal reaches the host with its sender");
   check(milten.session->takeMagicHits().empty() && host.session->takeMagicHits().empty(), "spells reach no other player");
+
+  // creatures a client summons go to the host, next to the client's own character only (MP-34)
+  const auto w = host.session->worldId();
+  check(diego.session->sendSummon({0, 16, w, 0x999, 2}), "a client sends a summon");
+  check(diego.session->sendSummon({0, 15, w, 0x999, 1}), "a summon next to another character is sent too");
+  check(!diego.session->sendSummon({0, 16, w, 0x999, 0}), "a summon of nothing isn't sent");
+  check(!host.session->sendSummon({0, 10, w, 0x999, 1}), "the host sends no summons");
+  std::vector<NetSession::PlayerSummon> summoned;
+  ok = runUntil({&host,&diego,&milten}, [&]{
+    for(auto& c:host.session->takeSummons()) summoned.push_back(c);
+    return !summoned.empty();
+    });
+  runUntil({&host,&diego,&milten}, [&]{
+    for(auto& c:host.session->takeSummons()) summoned.push_back(c);
+    return false;
+    });
+  check(ok && summoned.size()==1 && summoned[0]==NetSession::PlayerSummon{diegoId, 16, w, 0x999, 2},
+        "a summon reaches the host with its sender, only next to the sender's character");
 
   Player gorn;
   gorn.session = NetSession::connect("127.0.0.1", port, "Gorn");

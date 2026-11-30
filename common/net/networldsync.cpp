@@ -671,6 +671,8 @@ void sendNpcStates(NetSession& session, World& world) {
     s.hp          = std::max(npc.attribute(ATR_HITPOINTS), 0);
     s.walkMode    = uint8_t(npc.walkMode());
     s.weaponState = uint8_t(npc.weaponState());
+    if(auto it = npc.inventory().activeWeapon(); it!=nullptr && npc.weaponState()==WeaponState::Mage)
+      s.spell = uint32_t(it->clsId());
     npc.netAnims(s.anims, NetProtocol::MaxNpcAnims, NetProtocol::MaxAnimNameLength);
     list.push_back(std::move(s));
     }
@@ -699,6 +701,26 @@ void receiveNpcStates(NetSession& session, World& world) {
 
 void applyWeapon(Npc& npc, WeaponState want, uint32_t spell);
 
+// client: the npc fires the arrow or emits the spell the host's has (MP-34); its animation came with the npc's state.
+// Only the host's arrow or spell deals damage (Npc::isNetHit)
+void replayNpcAttack(World& world, Npc& npc, const NetSession::NpcAttack& a) {
+  Npc* target = a.target!=0 ? world.netEntities().npc(NetEntityId{a.target}) : nullptr;
+  if(target==&npc)
+    target = nullptr;
+  const Vec3 dir(a.dx, a.dy, a.dz);
+  if(a.move==NetProtocol::AttackMove::Shoot) {
+    if(!npc.netShoot(target, dir, false))
+      Log::i("multiplayer: shot of ", npc.displayName(), " missed: no bow or crossbow equipped");
+    return;
+    }
+  if(!isItemInstance(world, a.spell)) {
+    Log::e("multiplayer: unknown spell ", a.spell, " of ", npc.displayName());
+    return;
+    }
+  if(!npc.netCastSpell(a.spell, a.level, target, dir))
+    Log::e("multiplayer: spell ", a.spell, " of ", npc.displayName(), " is not a rune or scroll");
+  }
+
 // client: the host's npcs move along their states, NetInterpolator::Delay behind, and play what the host's play
 void applyNpcStates(World& world) {
   // the host sends an npc in view at least every NpcRefreshMs: one not heard of for longer is out of view
@@ -718,6 +740,7 @@ void applyNpcStates(World& world) {
         n.motion.clear();
         n.anims.clear(); // coming back into view, it takes up all animations again
         }
+      n.attacks.clear();
       continue;
       }
 
@@ -740,6 +763,7 @@ void applyNpcStates(World& world) {
       npc->netStandUp();
     if(npc->isDown()) {
       n.anims.clear();
+      n.attacks.clear(); // shots it was about to fire before it fell
       continue;
       }
 
@@ -750,7 +774,40 @@ void applyNpcStates(World& world) {
       npc->netPlayAnims(n.anims, s.anims, bs);
       n.anims = s.anims;
       }
-    applyWeapon(*npc, WeaponState(s.weaponState), 0); // when the animation drawing it was missed
+    // a rune the host's scripts have given it later than its instance did (B_ReadySpell)
+    uint32_t spell = 0;
+    if(WeaponState(s.weaponState)==WeaponState::Mage && s.spell!=0 && isItemInstance(world, s.spell)) {
+      if(npc->getItem(s.spell)==nullptr)
+        npc->addItem(s.spell, 1);
+      spell = s.spell;
+      }
+    applyWeapon(*npc, WeaponState(s.weaponState), spell); // when the animation drawing it was missed
+
+    // arrows and spells at the moment of the npc's movement they were fired in (MP-34)
+    int64_t t = 0;
+    n.motion.playbackTime(now, t);
+    while(!n.attacks.empty() && int64_t(n.attacks.front().time)<=t) {
+      replayNpcAttack(world, *npc, n.attacks.front());
+      n.attacks.pop_front();
+      }
+    }
+  }
+
+// client: the shots and spells of the host's npcs, queued on them until the playback reaches them (MP-34)
+void receiveNpcAttacks(NetSession& session, World& world) {
+  constexpr size_t MaxWaiting = 16;
+  auto& ids = world.netEntities();
+  auto& net = world.netNpcs();
+  for(auto& a:session.takeNpcAttacks()) {
+    Npc* npc = ids.npc(NetEntityId{a.entityId});
+    if(npc==nullptr || npc->isNetPlayer())
+      continue;
+    auto& n = net[a.entityId];
+    if(n.npc!=npc)
+      n = World::NetNpc{npc};
+    if(n.attacks.size()>=MaxWaiting)
+      n.attacks.pop_front();
+    n.attacks.push_back(a);
     }
   }
 
@@ -879,6 +936,72 @@ void sendAttacks(NetSession& session, World& world) {
     a.level = pl.lastCastLevel();
     }
   session.sendAttack(a);
+  }
+
+// host: the arrows its npcs have shot and the spells they have emitted since the last frame, for the clients to fire
+// them again (MP-34); their blows need nothing of the kind, the animations come with NpcStates and the hits with Hit
+void sendNpcAttacks(NetSession& session, World& world) {
+  auto& ids  = world.netEntities();
+  auto& seen = world.netSync().npcAttacks;
+  for(uint32_t i=0; i<world.npcCount(); ++i) {
+    Npc& npc = *world.npcById(i);
+    const NetEntityId id = ids.id(npc);
+    if(!id || npc.isNetPlayer())
+      continue;
+    const uint32_t count = npc.attackCount();
+    auto [it,isNew] = seen.try_emplace(id.value, count);
+    if(isNew || it->second==count)
+      continue; // a new npc: its earlier attacks are not news
+    it->second = count;
+    const auto mv = attackMove(npc);
+    if(mv!=NetProtocol::AttackMove::Shoot && mv!=NetProtocol::AttackMove::Cast)
+      continue;
+    NetSession::NpcAttack a;
+    a.world    = world.netSync().world;
+    a.entityId = id.value;
+    a.target   = npc.lastAttackTarget();
+    a.move     = *mv;
+    a.dx       = npc.lastShot().x;
+    a.dy       = npc.lastShot().y;
+    a.dz       = npc.lastShot().z;
+    if(a.move==NetProtocol::AttackMove::Cast) {
+      a.spell = uint32_t(npc.lastCast());
+      a.level = npc.lastCastLevel();
+      }
+    const auto pos = npc.position();
+    session.sendNpcAttack(a, pos.x, pos.y, pos.z);
+    }
+  std::erase_if(seen, [&ids](const auto& e){ return ids.npc(NetEntityId{e.first})==nullptr; });
+  }
+
+// host: the creatures the clients' heroes have summoned are spawned next to its copies of them, as theirs (MP-34)
+void receiveSummons(NetSession& session, World& world) {
+  auto& ids = world.netEntities();
+  for(auto& c:session.takeSummons()) {
+    if(c.world!=world.netSync().world)
+      continue;
+    Npc* npc = world.remotePlayer(c.playerId);
+    if(npc==nullptr || ids.id(*npc)!=NetEntityId{c.entityId} || npc->isDead())
+      continue;
+    if(!isInstanceOf(world, c.instance, "C_NPC")) {
+      Log::e("multiplayer: unknown creature ", c.instance, " summoned by ", npc->displayName());
+      continue;
+      }
+    world.script().spawnNpcRange(*npc, c.instance, c.count);
+    }
+  }
+
+// client: the creatures the scripts of this world have summoned next to the hero, for the host to spawn (MP-34)
+void sendSummons(NetSession& session, World& world) {
+  const NetEntityId id = world.netEntities().id(*world.player());
+  for(auto& c:world.takeNetSummons()) {
+    if(!id)
+      continue;
+    NetSession::PlayerSummon msg = c;
+    msg.entityId = id.value;
+    msg.world    = world.netSync().world;
+    session.sendSummon(msg);
+    }
   }
 
 // the attacks of the other players, queued on their characters until the playback reaches them
@@ -1704,6 +1827,7 @@ void NetWorldSync::tick(NetSession* session, World& world) {
     world.takeNetNotices();
     world.takeNetMagic();
     world.takeNetAttributeChanges();
+    world.takeNetSummons();
     world.takeNetStatShift();
     world.takeNetItemEvents();
     world.takeNetMobEvents();
@@ -1715,8 +1839,10 @@ void NetWorldSync::tick(NetSession* session, World& world) {
     receiveStatChanges(*session, world);
     receiveAttributeChanges(*session, world);
     receiveItems(*session, world); // before sendEntities: the items taken go out with it
+    receiveSummons(*session, world); // likewise the creatures summoned
     sendEntities(*session, world);
     sendNpcStates(*session, world);
+    sendNpcAttacks(*session, world);
     receivePlayerMobs(*session, world); // before sendMobs: the players' changes go out with it
     sendMobs(*session, world);
     sendMovers(*session, world);
@@ -1725,7 +1851,9 @@ void NetWorldSync::tick(NetSession* session, World& world) {
     tickClient(*session, world);
     receiveAnswers(*session, world);
     receiveNpcs(*session, world);
+    sendSummons(*session, world);
     receiveNpcStates(*session, world);
+    receiveNpcAttacks(*session, world);
     applyNpcStates(world);
     receiveItems(*session, world);
     sendMobUse(*session, world); // before receiveMobs: what the host sends back isn't taken for the hero's own

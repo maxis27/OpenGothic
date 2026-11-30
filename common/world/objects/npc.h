@@ -301,14 +301,15 @@ class Npc final {
     bool      shootBow(Interactive* focOverride = nullptr);
     // multiplayer: the character of another player fires the arrow its player did (MP-17), at target,
     // or along dir (the arrow's velocity) without one; the arrow is given for the shot when the character
-    // has none, e.g. the last one, which its player's inventory (MP-23) no longer has
-    bool      netShoot(const Npc* target, const Tempest::Vec3& dir);
+    // has none, e.g. the last one, which its player's inventory (MP-23) no longer has. Likewise an npc of the host's
+    // world on a client (MP-34), without anim: the npc's own state plays the shot's animation
+    bool      netShoot(const Npc* target, const Tempest::Vec3& dir, bool anim = true);
     // multiplayer: the character of another player charges a spell, plays its cast animation or emits it,
     // as its player did (MP-18), with the rune or scroll spellItem, which it is given if it has none (a scroll
     // used up already in its player's inventory, MP-23).
     // The cast emits the spell at level: its projectile at target, or along dir without one, its other
     // effect on target or on the caster. The spell's scripts aren't run: mana, summons, transformations
-    // stay the player's own
+    // stay the player's own. netCastSpell likewise for an npc of the host's world on a client (MP-34)
     bool      netInvestSpell(size_t spellItem);
     bool      netReleaseSpell(size_t spellItem);
     bool      netCastSpell(size_t spellItem, int32_t level, Npc* target, const Tempest::Vec3& dir);

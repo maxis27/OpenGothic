@@ -20,7 +20,7 @@
 namespace NetProtocol {
 
   // bump on every incompatible change of any message
-  constexpr uint16_t Version = 22;
+  constexpr uint16_t Version = 23;
   // "OGMP", identifies OpenGothic multiplayer traffic
   constexpr uint32_t Magic   = 0x504D474F;
 
@@ -76,6 +76,8 @@ namespace NetProtocol {
     MoverState   = 27,
     MagicHit     = 28,
     AttributeChange = 29,
+    NpcAttack    = 30,
+    PlayerSummon = 31,
     };
 
   enum class RejectReason : uint8_t {
@@ -294,6 +296,7 @@ namespace NetProtocol {
     int32_t     hp          = 0;   // hit points, >= 0
     uint8_t     walkMode    = 0;   // WalkBit
     uint8_t     weaponState = 0;   // WeaponState
+    uint32_t    spell       = 0;   // script symbol of the rune or scroll in hand (weaponState Mage), 0: none (MP-34)
     // names of the animations playing (one per layer of the pose, lowest layer first), at most MaxNpcAnims of
     // MaxAnimNameLength: the npc's routine (sitting, sweeping, praying, ...) as much as its walk or its blows
     std::vector<std::string> anims;
@@ -617,10 +620,47 @@ namespace NetProtocol {
     };
   constexpr int32_t MaxAttributeChange = 1000000;
 
+  // server -> client, reliable: an npc of the server's world has shot an arrow or bolt, or emitted a spell (MP-34). Its
+  // animations come with NpcStates; the client fires the arrow or emits the spell again from its copy of the npc when
+  // its playback of the npc's states reaches time (the server's clock, NpcStates::time): at target, where the client
+  // has it, else along dx,dy,dz, like a player's shot (PlayerAttack). Only the server's arrow or spell deals damage
+  // (Hit) and puts a player's character into a magic state (MagicHit). Sent to the clients whose players' characters
+  // are near the npc (NetSession::NpcViewDistance).
+  struct NpcAttack {
+    WorldId     world    = NoWorld; // never NoWorld
+    uint32_t    entityId = 0;   // the npc (SpawnEntity::entityId), never 0
+    uint32_t    time     = 0;
+    uint32_t    target   = 0;   // entity id of the character aimed at, 0: none
+    AttackMove  move     = AttackMove::Shoot; // Shoot or Cast only
+    float       dx = 0, dy = 0, dz = 0; // initial velocity of the arrow or spell projectile, 0,0,0: none
+    uint32_t    spell    = 0;   // Cast: script symbol of the rune or scroll (never 0); Shoot: 0
+    uint8_t     level    = 0;   // Cast: level the spell was charged to, 1..MaxSpellLevel; Shoot: 0
+
+    bool operator == (const NpcAttack& o) const = default;
+    };
+
+  // most creatures one summon spell calls up
+  constexpr uint8_t MaxSummonCount = 16;
+
+  // player -> server, reliable: the scripts of the player's world have called up count creatures of instance next to
+  // the player's character (Wld_SpawnNpcRange of a summon spell, MP-34). Clients create no npcs of their own: the server
+  // spawns them next to its copy of the character, as summoned by that player (Npc::netOwner): they follow that
+  // character instead of the server's hero, and the experience for their kills is that player's (MP-30).
+  struct PlayerSummon {
+    uint32_t    playerId = 0;
+    uint32_t    entityId = 0;   // the summoner (PlayerSpawn::entityId), never 0
+    WorldId     world    = NoWorld; // the world the character is in, never NoWorld
+    uint32_t    instance = 0;   // script symbol of the creature (C_NPC), never 0
+    uint8_t     count    = 0;   // 1..MaxSummonCount
+
+    bool operator == (const PlayerSummon& o) const = default;
+    };
+
   using Message = std::variant<Hello,Welcome,Reject,Chat,PlayerJoined,PlayerLeft,PlayerSpawn,PlayerState,WorldTime,
                                PlayerAttack,Hit,SpawnEntity,DespawnEntity,NpcStates,PlayerItem,ItemTaken,
                                PlayerInventory,MobState,PlayerMob,MobTaken,PlayerStats,PlayerStatChange,ScriptNotice,
-                               WorldInfo,PlayerPortal,ChangeWorld,MoverState,MagicHit,AttributeChange>;
+                               WorldInfo,PlayerPortal,ChangeWorld,MoverState,MagicHit,AttributeChange,
+                               NpcAttack,PlayerSummon>;
 
   std::vector<uint8_t> encode(const Message& msg);
   // Returns nothing for truncated, oversized or unknown packets.
