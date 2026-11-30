@@ -186,6 +186,17 @@ class World final {
     // NetWorldSync to send to that player; kept until taken, at most MaxNetHits of them.
     void                 addNetNotice(uint32_t playerId, NetProtocol::ScriptNotice notice);
     auto                 takeNetNotices() -> std::vector<std::pair<uint32_t,NetProtocol::ScriptNotice>>;
+    // Multiplayer host: what this world has changed in the inventory of another player's character (MP-43): items its
+    // scripts have taken or given (delta below or above 0), or the hero has taken from the felled character (byHero),
+    // for NetWorldSync to have the player do the same; ignored elsewhere and for npcs; at most MaxNetHits of them.
+    struct NetItemChange final {
+      uint32_t playerId = 0;
+      uint32_t instance = 0;
+      int64_t  delta    = 0;
+      bool     byHero   = false;
+      };
+    void                 addNetItemChange(const Npc& npc, size_t instance, int64_t delta, bool byHero = false);
+    auto                 takeNetItemChanges() -> std::vector<NetItemChange>;
     // Multiplayer host: spells that have reached the character of another player (Npc::reportNetMagic, MP-33), for
     // NetWorldSync to send to that player; kept until taken, at most MaxNetHits of them.
     void                 addNetMagic(const NetProtocol::MagicHit& m);
@@ -368,6 +379,7 @@ class World final {
     std::vector<NetProtocol::Hit>         netHits;
     std::vector<std::pair<uint32_t,NetProtocol::ScriptNotice>> netNotices;
     std::vector<NetProtocol::MagicHit>    netMagic;
+    std::vector<NetItemChange>            netItemChanges;
     std::vector<NetProtocol::AttributeChange> netAttributeChanges;
     std::vector<NetProtocol::PlayerSummon> netSummons;
     NetProtocol::Stats                    netStatShift;

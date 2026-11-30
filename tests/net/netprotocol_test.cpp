@@ -383,11 +383,16 @@ void testEncoding() {
     auto pkg = encode(bl);
     check(!decode(pkg.data(), pkg.size()), "LootTaken without npc, instance or count, or granting more, is refused");
     }
-  InventoryFix fix{3, {{0x100, 2}, {0x300, 1}}};
+  InventoryFix fix{3, {{0x100, 2}, {0x300, 1}}, {{0x200, 5}}};
   auto fx = roundTrip(fix, s);
   check(fx!=nullptr && *fx==fix, "InventoryFix round trip");
-  for(auto bf:{InventoryFix{0, {{0x100, 2}}}, InventoryFix{3, {}}, InventoryFix{3, {{0x300, 2}, {0x100, 1}}},
-               InventoryFix{3, {{0x100, 0}}}}) {
+  for(auto ok:{InventoryFix{3, {{0x100, 2}}, {}}, InventoryFix{3, {}, {{0x100, 2}}}}) {
+    auto ox = roundTrip(ok, s);
+    check(ox!=nullptr && *ox==ok, "InventoryFix that only removes or only adds round trip");
+    }
+  for(auto bf:{InventoryFix{0, {{0x100, 2}}, {}}, InventoryFix{3, {}, {}}, InventoryFix{3, {{0x300, 2}, {0x100, 1}}, {}},
+               InventoryFix{3, {{0x100, 0}}, {}}, InventoryFix{3, {}, {{0x300, 2}, {0x100, 1}}},
+               InventoryFix{3, {}, {{0x100, 0}}}}) {
     auto pkg = encode(bf);
     check(!decode(pkg.data(), pkg.size()), "InventoryFix without seq or items, unsorted or of none is refused");
     }

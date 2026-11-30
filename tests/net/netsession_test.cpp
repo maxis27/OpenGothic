@@ -227,6 +227,39 @@ void testInventoryChecks(Player& host, Player& diego, Player& milten, NetSession
     });
   check(ok && lootAns[0]==NetSession::LootTaken{30, 902, 3, 1} && milten.session->takeLootAnswers().empty(),
         "the answer to a loot reaches only its player");
+
+  // the host's world takes items from diego's character and gives it some (MP-43): another player loots it, an npc
+  // robs it; the character has what fixed has now
+  refused.clear();
+  fixes.clear();
+  auto taken = host.session->changePlayerItems(diegoId, {{600, 1}, {500, 5}, {901, 1}}, {{950, 4}});
+  check(taken==std::vector<NetSession::ItemCount>{{500, fixed.items[0].count}, {600, 1}},
+        "the host takes as many as the character has");
+  check(milten.session->changePlayerItems(diegoId, {{500, 1}}, {}).empty(), "a client changes nobody's items");
+  check(send(fixed), "client sends an inventory before it has the host's change");
+  ok = runUntil(all, [&]{ collect(false); return arrived(); });
+  check(ok && hostInv->items.empty() && refused.size()==2,
+        "an inventory sent before the change loses what the host has taken");
+  settle(all, 20);
+  collect(true);
+  check(fixes.size()==1 && fixes[0].seq==3 && fixes[0].items==taken &&
+        fixes[0].added==std::vector<NetSession::ItemCount>{{950, 4}},
+        "the player gets one fix, with what is taken and what is given");
+  refused.clear();
+  auto changed = fixed;
+  changed.items = {{950, 4, false, 0}};
+  check(send(changed), "client sends its inventory with the change applied");
+  ok = runUntil(all, [&]{ collect(true); return arrived(); });
+  check(ok && hostInv->items==changed.items && hostInv->fixSeq==3 && refused.empty() && fixes.size()==1,
+        "what the host has given is kept, nothing more is taken");
+  // given back, for what follows
+  host.session->changePlayerItems(diegoId, {}, taken);
+  ok = runUntil(all, [&]{ collect(true); return fixes.size()>=2; });
+  auto restored = fixed;
+  restored.items.push_back({950, 4, false, 0});
+  check(ok && send(restored), "client sends its inventory with the items given back");
+  ok = runUntil(all, [&]{ collect(true); return arrived(); });
+  check(ok && hostInv->items==restored.items && hostInv->fixSeq==4 && refused.empty(), "what is given back is kept");
   }
 
 // diego's character is at 110,200,300 (its last state), milten's at 7,8,9 (spawned there, no state)

@@ -296,6 +296,7 @@ void write(Writer& w, const InventoryFix& m) {
   w.u8 (uint8_t(MsgType::InventoryFix));
   w.u32(m.seq);
   writeItemCounts(w, m.items);
+  writeItemCounts(w, m.added);
   }
 
 void write(Writer& w, const LootTaken& m) {
@@ -795,7 +796,8 @@ std::optional<Message> readMobStateMsg(Reader& r) {
 
 std::optional<Message> readInventoryFix(Reader& r) {
   InventoryFix m;
-  if(!r.u32(m.seq) || m.seq==0 || !readItemCounts(r, m.items) || m.items.empty() || !r.atEnd())
+  if(!r.u32(m.seq) || m.seq==0 || !readItemCounts(r, m.items) || !readItemCounts(r, m.added) ||
+     (m.items.empty() && m.added.empty()) || !r.atEnd())
     return std::nullopt;
   return m;
   }

@@ -151,8 +151,6 @@ void InventoryMenu::trade(Npc &pl, Npc &tr) {
 bool InventoryMenu::ransack(Npc &pl, Npc &tr) {
   if(pl.isDown())
     return false;
-  if(tr.world().isRemotePlayer(tr))
-    return false; // what another player's character has is that player's (MP-36)
   auto it = tr.inventory().iterator(Inventory::T_Ransack);
   if(!it.isValid())
     return false;

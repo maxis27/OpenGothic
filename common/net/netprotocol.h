@@ -20,7 +20,7 @@
 namespace NetProtocol {
 
   // bump on every incompatible change of any message
-  constexpr uint16_t Version = 25;
+  constexpr uint16_t Version = 26;
   // "OGMP", identifies OpenGothic multiplayer traffic
   constexpr uint32_t Magic   = 0x504D474F;
 
@@ -328,7 +328,7 @@ namespace NetProtocol {
     Take = 1, // picks an item up from the ground
     Drop = 2, // drops an item from its inventory: puts it down, loses its weapon when felled, throws its torch away
     Use  = 3, // eats, drinks or reads an item from its inventory (an item with an animation of its own)
-    Loot = 4, // takes items from a felled or dead npc (MP-36): the server only, never relayed
+    Loot = 4, // takes items from a felled or dead npc or player's character (MP-36, MP-43): the server only, never relayed
     };
 
   // how many of one item a player can drop at once
@@ -343,8 +343,8 @@ namespace NetProtocol {
   //  - Use changes nothing on the ground: the item's effect (its script) runs only for the player's own character,
   //    the copies play the animation; what the effect did to the character's stats reaches the server with
   //    PlayerStatChange and everybody with PlayerStats (MP-29);
-  //  - Loot goes to the server only: the character has taken items from a felled or dead npc (item: the npc's entity
-  //    id), which the server answers with LootTaken (MP-36).
+  //  - Loot goes to the server only: the character has taken items from a felled or dead npc, or another player's
+  //    felled character (item: its entity id), which the server answers with LootTaken (MP-36, MP-43).
   struct PlayerItem {
     enum Flag : uint8_t {
       Animated = 1<<0, // Drop: the character plays the drop animation (not when a weapon falls from its hand)
@@ -416,21 +416,25 @@ namespace NetProtocol {
     bool operator == (const ItemCount& o) const = default;
     };
 
-  // server -> player, reliable: the player's PlayerInventory had items it has not got from the server (MP-36). The
-  // player removes them from its character (as many as it still has) and sends seq as PlayerInventory::fixSeq from
-  // then on; until then the server takes the same items out of every inventory of the player without another fix.
+  // server -> player, reliable: the server changes what the player's character has (MP-36, MP-43). Items the player's
+  // PlayerInventory had without getting them from the server, items another player has taken from the felled character,
+  // or items the server's scripts have taken (removed) or given (added). The player removes the removed ones from its
+  // character (as many as it still has), adds the added ones, and sends seq as PlayerInventory::fixSeq from then on;
+  // until then the server takes the removed items out of every inventory of the player without another fix.
   struct InventoryFix {
     uint32_t    seq      = 0;   // never 0, one more than the last fix sent to the player
-    std::vector<ItemCount> items; // 1..MaxInventoryItems of them, sorted by instance
+    std::vector<ItemCount> items; // removed: 0..MaxInventoryItems of them, sorted by instance
+    std::vector<ItemCount> added; // added: likewise; items and added are not both empty
 
     bool operator == (const InventoryFix& o) const = default;
     };
 
   // server -> player, reliable: the answer to the player's Loot (MP-36): how many of the items the npc still had, or
   // gives away at all (not to a living npc, not when too far away), are the player's now; the player gives the rest back
-  // (its character has taken them already)
+  // (its character has taken them already). Another player's felled character gives what the server knows it has; that
+  // player is told to remove them (InventoryFix, MP-43).
   struct LootTaken {
-    uint32_t    npc      = 0;   // entity id of the npc, never 0
+    uint32_t    npc      = 0;   // entity id of the npc or the other player's character, never 0
     uint32_t    instance = 0;   // never 0
     uint32_t    count    = 0;   // asked for, 1..MaxItemCount
     uint32_t    granted  = 0;   // 0..count

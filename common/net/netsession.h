@@ -189,8 +189,14 @@ class NetSession final {
       ItemCount item;
       };
     auto     checkInventories() -> std::vector<Refused>;
+    // Host (MP-43): the host's world changes what player pid's character has: another player takes items from the
+    // felled character, or the host's scripts take or give items. Of take, as many as the host knows the character has
+    // leave what its inventories are checked against; give is added to it. The player is told to do the same
+    // (InventoryFix). Returns what is taken, sorted by instance. Ignored on a client and for players not in the session.
+    auto     changePlayerItems(PlayerId pid, const std::vector<ItemCount>& take,
+                               const std::vector<ItemCount>& give) -> std::vector<ItemCount>;
     // Client: the host's fixes of the player's inventory received since the last call, oldest first. The player
-    // removes their items from its character before it sends its inventory again: that inventory tells the host so.
+    // removes their removed items from its character and adds the added ones before it sends its inventory again: that inventory tells the host so.
     auto     takeInventoryFixes() -> std::vector<InventoryFix>;
     // Host: the answer to a Loot of player pid. Ignored on a client and for players not in the session.
     void     answerLoot(PlayerId pid, const LootTaken& answer);
@@ -387,6 +393,7 @@ class NetSession final {
     void     relayItem    (PlayerId from, const NetProtocol::PlayerItem& e, NetTransport::PeerId peer);
     void     checkPending (PlayerId pid, std::vector<Refused>& refused);
     bool     spendItems   (PlayerId pid, uint32_t instance, uint32_t count);
+    void     sendFix      (PlayerId pid, InventoryFix fix);
     auto     peerOf       (PlayerId pid) const -> NetTransport::PeerId;
     void     forgetPlayer (PlayerId id);
     void     clearWorld   ();

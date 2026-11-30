@@ -423,6 +423,65 @@ bool NetSession::spendItems(PlayerId pid, uint32_t instance, uint32_t count) {
   return true;
   }
 
+auto NetSession::changePlayerItems(PlayerId pid, const std::vector<ItemCount>& take,
+                                   const std::vector<ItemCount>& give) -> std::vector<ItemCount> {
+  std::vector<ItemCount> taken;
+  if(!server || pid==self || players.count(pid)==0)
+    return taken;
+  std::map<uint32_t,uint64_t> tk, gv;
+  for(auto& it:take)
+    if(it.count>0 && it.instance!=0)
+      tk[it.instance] += it.count;
+  for(auto& it:give)
+    if(it.count>0 && it.instance!=0)
+      gv[it.instance] += it.count;
+
+  auto& c = invChecks[pid];
+  for(auto& [instance,count]:tk) {
+    auto h = c.have.find(instance);
+    auto g = c.granted.find(instance);
+    const uint64_t have    = h==c.have.end()    ? 0 : h->second;
+    const uint64_t granted = g==c.granted.end() ? 0 : g->second;
+    const uint32_t n       = uint32_t(std::min<uint64_t>({count, have+granted, MaxInventoryCount}));
+    if(n==0)
+      continue;
+    // the same order as spendItems; a hand item (spendItems lets those pass) is in the ledger like any other here
+    const uint64_t fromGranted = std::min<uint64_t>(granted, n);
+    if(fromGranted>0) {
+      g->second -= fromGranted;
+      if(g->second==0)
+        c.granted.erase(g);
+      }
+    if(n>fromGranted) {
+      h->second -= uint32_t(n-fromGranted);
+      if(h->second==0)
+        c.have.erase(h);
+      }
+    taken.push_back({instance, n});
+    }
+
+  InventoryFix fix;
+  fix.items = taken;
+  for(auto& [instance,count]:gv) {
+    const uint32_t n = uint32_t(std::min<uint64_t>(count, MaxInventoryCount));
+    grantItems(pid, instance, n);
+    fix.added.push_back({instance, n});
+    }
+  if(!fix.items.empty() || !fix.added.empty())
+    sendFix(pid, std::move(fix));
+  return taken;
+  }
+
+void NetSession::sendFix(PlayerId pid, InventoryFix fix) {
+  // every fix gets a seq of its own: the inventories sent before the player applies it are cut without another one
+  auto& c = invChecks[pid];
+  if(++c.fixSent==0)
+    ++c.fixSent;
+  fix.seq = c.fixSent;
+  if(auto peer = peerOf(pid); peer!=NetTransport::InvalidPeer)
+    send(peer, fix);
+  }
+
 auto NetSession::peerOf(PlayerId pid) const -> NetTransport::PeerId {
   for(auto& [peer,id]:peers)
     if(id==pid && pid!=NoPlayer)
@@ -491,12 +550,8 @@ void NetSession::checkPending(PlayerId pid, std::vector<Refused>& refused) {
     for(auto& e:excess)
       refused.push_back({pid, e});
     // a fix the player hasn't applied yet takes these away too
-    if(!excess.empty() && inv.fixSeq==c.fixSent) {
-      if(++c.fixSent==0)
-        ++c.fixSent;
-      if(auto peer = peerOf(pid); peer!=NetTransport::InvalidPeer)
-        send(peer, InventoryFix{c.fixSent, std::move(excess)});
-      }
+    if(!excess.empty() && inv.fixSeq==c.fixSent)
+      sendFix(pid, InventoryFix{0, std::move(excess), {}});
     acceptInventory(pid, std::move(inv), p.peer);
     }
   }
