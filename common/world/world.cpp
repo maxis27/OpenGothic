@@ -742,7 +742,7 @@ bool World::isRemotePlayer(const Npc& npc) const {
   return false;
   }
 
-uint32_t World::netPlayerId(const Npc& npc) const {
+uint32_t World::avatarPlayerId(const Npc& npc) const {
   auto session = Gothic::inst().netSession();
   if(session==nullptr)
     return 0;
@@ -754,7 +754,7 @@ uint32_t World::netPlayerId(const Npc& npc) const {
   return 0;
   }
 
-Npc* World::playerCharacter(uint32_t playerId) const {
+Npc* World::avatar(uint32_t playerId) const {
   auto session = Gothic::inst().netSession();
   if(session==nullptr || playerId==0)
     return nullptr;
