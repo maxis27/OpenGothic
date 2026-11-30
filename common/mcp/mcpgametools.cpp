@@ -403,7 +403,8 @@ void McpGameTools::setupTools() {
       R"("timeout_ms":{"type":"integer","description":"Default 120000, max 600000"}}})",
       &McpGameTools::walkTo);
   add("list_items",
-      "Items lying in the world near the player, nearest first. The id can be passed to take_item.",
+      "Items lying in the world near the player, nearest first. The id can be passed to take_item; "
+      "ids shift when items are taken or dropped, so list again after that.",
       R"({"type":"object","properties":{)"
       R"("radius":{"type":"number","description":"In cm, default 2000"},)"
       R"("name":{"type":"string","description":"Case-insensitive substring of name or instance"},)"
@@ -518,7 +519,7 @@ void McpGameTools::getPlayer(McpServer::Call& c) {
       }
     else if(fc.item!=nullptr) {
       w.Key("type");     w.String("item");
-      w.Key("id");       w.Uint(world->itmId(fc.item));
+      w.Key("id");       w.Uint(world->itmId(&fc.item->handle()));
       w.Key("instance"); writeStr(w, symbolName(*world, fc.item->clsId()));
       }
     else if(fc.interactive!=nullptr) {
@@ -1088,9 +1089,14 @@ void McpGameTools::walkTo(McpServer::Call& c) {
     return c.error("the player can't leave the current interaction");
 
   pl->clearAiQueue();
-  if(npc!=nullptr)
-    pl->aiPush(AiQueue::aiGoToNpc(npc)); else
+  if(npc!=nullptr) {
+    // aiGoToNpc walks straight at the NPC; follow the waynet to the NPC's nearest waypoint first
+    if(auto near = world->findWayPoint(npc->position()))
+      pl->aiPush(AiQueue::aiGoToPoint(*near));
+    pl->aiPush(AiQueue::aiGoToNpc(npc));
+    } else {
     pl->aiPush(AiQueue::aiGoToPoint(*wp));
+    }
 
   struct State {
     uint64_t timeout  = 0;
@@ -1168,7 +1174,7 @@ void McpGameTools::listItems(McpServer::Call& c) {
   w.StartArray();
   for(auto& [d, it]:found) {
     w.StartObject();
-    w.Key("id");       w.Uint(world->itmId(it));
+    w.Key("id");       w.Uint(world->itmId(&it->handle()));
     w.Key("instance"); writeStr(w, symbolName(*world, it->clsId()));
     w.Key("name");     writeStr(w, it->displayName());
     w.Key("count");    w.Uint64(it->count());
@@ -1224,7 +1230,10 @@ void McpGameTools::useItem(McpServer::Call& c) {
   const bool   wasEq   = equipped();
   const int32_t hp     = pl->attribute(ATR_HITPOINTS);
   const int32_t mana   = pl->attribute(ATR_MANA);
-  pl->useItem(cls);
+  // like the inventory screen: using an equipped item takes it off
+  if(wasEq)
+    pl->unequipItem(cls); else
+    pl->useItem(cls);
 
   c.pending = [pl, cls, count, wasEq, hp, mana, equipped](McpServer::Call& c) {
     if(Gothic::inst().player()!=pl) {
