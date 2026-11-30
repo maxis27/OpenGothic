@@ -149,7 +149,7 @@ void MoveTrigger::moveEvent() {
   }
 
 bool MoveTrigger::isNetDriven(const TriggerEvent& evt) const {
-  // multiplayer client: the movers follow the host's (setNetState), whatever triggers them in this world; only the ones
+  // multiplayer client: the movers follow the host's (netSetState), whatever triggers them in this world; only the ones
   // started with the world start here too, as they do there
   if(!Gothic::inst().isNetClient())
     return false;
@@ -279,7 +279,7 @@ void MoveTrigger::netState(NetProtocol::MoverState& s) const {
   s.time   = uint32_t(std::min<uint64_t>(frameTime, uint32_t(-1)));
   }
 
-void MoveTrigger::setNetState(const NetProtocol::MoverState& s, bool live) {
+void MoveTrigger::netSetState(const NetProtocol::MoverState& s, bool live) {
   setEnabled((s.flags & NetProtocol::MoverState::Disabled)==0);
   if(keyframes.size()<2 || keyframes[0].ticks==0)
     return;

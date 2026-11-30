@@ -372,7 +372,7 @@ void receivePlayerMobs(NetSession& session, World& world) {
       case M::State:
         if(!ok || mob->isInUse())
           break; // somebody of this world is using it: this world's use goes on, the player's world follows it later
-        mob->setNetState(e.state);
+        mob->netSetState(e.state);
         if(e.flags & NetProtocol::MobState::Cracked)
           mob->setAsCracked(true);
         if(e.trigger!=NetProtocol::MobTrigger::None)
@@ -410,7 +410,7 @@ bool applyMob(World& world, const NetSession::MobState& m) {
   if(mob==world.player()->interactive())
     return false;
   if(mob->stateId()!=m.state)
-    mob->setNetState(m.state);
+    mob->netSetState(m.state);
   if(m.flags & NetProtocol::MobState::Cracked)
     mob->setAsCracked(true);
   if(mob->isContainer() && mobItems(*mob)!=m.items) {
@@ -578,11 +578,11 @@ void receiveMovers(NetSession& session, World& world) {
     session.takeMoverChanges(); // in there already
     for(auto& [id,m]:session.movers(world.netSync().world))
       if(auto mv = world.moverById(id))
-        mv->setNetState(m, false);
+        mv->netSetState(m, false);
     }
   for(auto& m:session.takeMoverChanges())
     if(auto mv = world.moverById(m.mover))
-      mv->setNetState(m, true);
+      mv->netSetState(m, true);
   }
 
 // client: has the npcs the host has spawned, and no others (World::addNpc refuses on a client)

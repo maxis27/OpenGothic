@@ -167,7 +167,7 @@ void AbstractTrigger::onIntersect(Npc& n) {
 
 bool AbstractTrigger::isTouchable() const {
   // multiplayer client: what walks into the triggers of the host's world, the client's own hero included (the host's
-  // copy of it), does it there; the client's world gets what follows (MoveTrigger::setNetState, the hit points)
+  // copy of it), does it there; the client's world gets what follows (MoveTrigger::netSetState, the hit points)
   return !Gothic::inst().isNetClient();
   }
 
