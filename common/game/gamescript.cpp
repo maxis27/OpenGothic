@@ -2421,8 +2421,28 @@ void GameScript::npc_setstatetime(std::shared_ptr<zenkit::INpc> npcRef, int val)
 
 void GameScript::npc_changeattribute(std::shared_ptr<zenkit::INpc> npcRef, int atr, int val) {
   auto npc = findNpc(npcRef);
-  if(npc!=nullptr && atr>=0)
-    npc->changeAttribute(Attribute(atr),val);
+  if(npc==nullptr || atr<0)
+    return;
+  if(npc->changeAttribute(Attribute(atr),val))
+    netChangeAttribute(*npc,atr,val);
+  }
+
+void GameScript::netChangeAttribute(Npc& npc, int atr, int val) {
+  // multiplayer client: the host owns the stats of the other players' characters (MP-29); what this world's scripts
+  // do to their hit points or mana (a heal cast on them, the life a drain spell gives back) goes there (MP-33)
+  if(!Gothic::inst().isNetClient() || (atr!=ATR_HITPOINTS && atr!=ATR_MANA) || !npc.isNetPlayer())
+    return;
+  auto& w = world();
+  if(&npc==w.player())
+    return; // the hero's own changes go with PlayerStatChange
+  const NetEntityId id = w.netEntities().id(npc);
+  if(!id)
+    return;
+  NetProtocol::AttributeChange c;
+  c.target    = id.value;
+  c.attribute = atr==ATR_HITPOINTS ? NetProtocol::Attribute::HitPoints : NetProtocol::Attribute::Mana;
+  c.value     = std::clamp(val,-NetProtocol::MaxAttributeChange,NetProtocol::MaxAttributeChange);
+  w.addNetAttributeChange(c);
   }
 
 bool GameScript::npc_isonfp(std::shared_ptr<zenkit::INpc> npcRef, std::string_view val) {

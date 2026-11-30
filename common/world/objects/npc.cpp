@@ -2147,7 +2147,7 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
   reportNetHit(&other,hpBefore,netFlags,isSpell ? splId : -1);
   }
 
-void Npc::takeNetHit(Npc* other, const NetProtocol::Hit& hit) {
+void Npc::netTakeHit(Npc* other, const NetProtocol::Hit& hit) {
   using NetHit = NetProtocol::Hit;
   if(other!=nullptr)
     lastHit = other;
@@ -2164,7 +2164,8 @@ void Npc::takeNetHit(Npc* other, const NetProtocol::Hit& hit) {
   // what the spell does where it hits (burning, ...), as Npc::takeDamage does in the host's world
   if(other!=nullptr && hit.spell>=0 && owner.script().isSpellId(hit.spell)) {
     lastHitSpell = hit.spell;
-    Effect::onCollide(owner,owner.script().spellVfx(hit.spell),position(),this,other,hit.spell);
+    // without the perception of magic: the host sends the spell to the hero's world on its own (MagicHit, MP-33)
+    Effect::onCollide(owner,owner.script().spellVfx(hit.spell),position(),this,other,hit.spell,false);
     }
 
   if((hit.flags & NetHit::Stumble) && !isDown() && interactive()==nullptr) {
@@ -2188,6 +2189,18 @@ void Npc::takeNetHit(Npc* other, const NetProtocol::Hit& hit) {
 
   if((hit.flags & NetHit::Scream) && !isDown())
     emitSoundSVM("SVM_%d_AARGH");
+  }
+
+void Npc::netTakeMagic(Npc* other, int32_t splId) {
+  if(isDown())
+    return;
+  lastHitSpell = splId;
+  if(other!=nullptr && other!=this) {
+    lastHit = other;
+    perceptionProcess(*other,this,0,PERC_ASSESSMAGIC);
+    } else {
+    perceptionProcess(*this,this,0,PERC_ASSESSMAGIC);
+    }
   }
 
 void Npc::netDown(bool death, Npc* other) {
@@ -2402,6 +2415,19 @@ void Npc::reportNetHit(Npc* other, int32_t hpBefore, uint8_t flags, int32_t splI
   owner.addNetHit(hit);
   }
 
+void Npc::reportNetMagic(Npc& other) {
+  auto&             ids = owner.netEntities();
+  const NetEntityId id  = ids.id(*this);
+  // a spell the player has cast at its own character has done its work in the player's world already
+  if(!id || &other==this || !isNetPlayer() || Gothic::inst().isNetClient() || lastHitSpell<0)
+    return;
+  NetProtocol::MagicHit m;
+  m.attacker = ids.id(other).value;
+  m.target   = id.value;
+  m.spell    = lastHitSpell;
+  owner.addNetMagic(m);
+  }
+
 void Npc::takeFallDamage(const Vec3& fallSpeed) {
   if(bodyStateMasked()==BS_FALL) {
     if(!isFallingDeep()) {
@@ -2605,7 +2631,7 @@ void Npc::tick(uint64_t dt) {
 
   assert(go2.flag!=GoToHint::GT_Enemy && go2.flag!=GoToHint::GT_EnemyG);
 
-  // NetProxy: hit points and death come from the network (Npc::takeNetHit), not from this world; except for the
+  // NetProxy: hit points and death come from the network (Npc::netTakeHit), not from this world; except for the
   // host's copies of the other players' characters: the host owns their stats (MP-29)
   const bool netHost = Gothic::inst().isMultiplayer() && !Gothic::inst().isNetClient();
   if(aiPolicy!=NpcProcessPolicy::NetProxy || netHost) {
@@ -3482,7 +3508,8 @@ Bullet* Npc::emitSpell(Item& active, int32_t lvl, Npc* target) {
     visual.startEffect(owner,std::move(e),0,true);
     }
   visual.setMagicWeaponKey(owner,SpellFxKey::Init);
-  if(target!=nullptr) {
+  // in multiplayer, at another character only in the host's world: a client's characters get it from there (MP-33)
+  if(target!=nullptr && (target==this || !target->isNetHit(*this))) {
     target->lastHitSpell = splId;
     target->perceptionProcess(*this,nullptr,0,PERC_ASSESSMAGIC);
     }
@@ -4683,8 +4710,12 @@ bool Npc::perceptionProcess(Npc &pl) {
   }
 
 bool Npc::perceptionProcess(Npc &pl, Npc* victim, float quadDist, PercType perc) {
-  if(aiPolicy==NpcProcessPolicy::NetProxy)
+  if(aiPolicy==NpcProcessPolicy::NetProxy) {
+    // another player's character: its player's world puts it into the spell's state (MP-33)
+    if(perc==PERC_ASSESSMAGIC)
+      reportNetMagic(pl);
     return false;
+    }
   if(!aiState.started && aiState.funcIni.isValid()) {
     // avoid ugly soft-lock (ZS_MM_Attack <-> B_MM_AssessWarn) for the orks near ramp
     return false;

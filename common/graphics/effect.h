@@ -48,7 +48,9 @@ class Effect final {
     void     setPhysicsDisable();
 
     void     bindAttaches  (const Pose& pose, const Skeleton& to);
-    static void onCollide  (World& owner, const VisualFx* root, const Tempest::Vec3& pos, Npc* npc, Npc* other, int32_t splId);
+    // assessMagic: false leaves out the victim's perception of magic (PERC_ASSESSMAGIC)
+    static void onCollide  (World& owner, const VisualFx* root, const Tempest::Vec3& pos, Npc* npc, Npc* other, int32_t splId,
+                            bool assessMagic = true);
 
   private:
     void               syncAttaches(const Tempest::Matrix4x4& pos);

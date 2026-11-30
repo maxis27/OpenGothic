@@ -372,6 +372,21 @@ void write(Writer& w, const ScriptNotice& m) {
   w.u32(uint32_t(m.time));
   }
 
+void write(Writer& w, const MagicHit& m) {
+  w.u8 (uint8_t(MsgType::MagicHit));
+  w.u32(m.attacker);
+  w.u32(m.target);
+  w.u32(uint32_t(m.spell));
+  }
+
+void write(Writer& w, const AttributeChange& m) {
+  w.u8 (uint8_t(MsgType::AttributeChange));
+  w.u32(m.playerId);
+  w.u32(m.target);
+  w.u8 (uint8_t(m.attribute));
+  w.u32(uint32_t(m.value));
+  }
+
 bool readI32(Reader& r, int32_t& v) {
   uint32_t x = 0;
   if(!r.u32(x))
@@ -421,6 +436,24 @@ std::optional<Message> readScriptNotice(Reader& r) {
   if(!r.str(m.text, MaxNoticeLength) || m.text.empty() || !r.str(m.font, MaxFontLength) ||
      !readI32(r, m.x) || !readI32(r, m.y) || !readI32(r, m.time) || !r.atEnd())
     return std::nullopt;
+  return m;
+  }
+
+std::optional<Message> readMagicHit(Reader& r) {
+  MagicHit m;
+  if(!r.u32(m.attacker) || !r.u32(m.target) || m.target==0 || !readI32(r, m.spell) || m.spell<0 || !r.atEnd())
+    return std::nullopt;
+  return m;
+  }
+
+std::optional<Message> readAttributeChange(Reader& r) {
+  AttributeChange m;
+  uint8_t         atr = 0;
+  if(!r.u32(m.playerId) || !r.u32(m.target) || m.target==0 ||
+     !r.u8(atr) || (atr!=uint8_t(Attribute::HitPoints) && atr!=uint8_t(Attribute::Mana)) ||
+     !readI32(r, m.value) || m.value==0 || m.value<-MaxAttributeChange || m.value>MaxAttributeChange || !r.atEnd())
+    return std::nullopt;
+  m.attribute = Attribute(atr);
   return m;
   }
 
@@ -810,6 +843,8 @@ std::optional<Message> NetProtocol::decode(const uint8_t* data, size_t size) {
     case MsgType::PlayerPortal: return readPlayerPortal(r);
     case MsgType::ChangeWorld:  return readChangeWorld(r);
     case MsgType::MoverState:   return readMoverState(r);
+    case MsgType::MagicHit:     return readMagicHit(r);
+    case MsgType::AttributeChange: return readAttributeChange(r);
     }
   return std::nullopt;
   }

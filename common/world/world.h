@@ -182,6 +182,14 @@ class World final {
     // NetWorldSync to send to that player; kept until taken, at most MaxNetHits of them.
     void                 addNetNotice(uint32_t playerId, NetProtocol::ScriptNotice notice);
     auto                 takeNetNotices() -> std::vector<std::pair<uint32_t,NetProtocol::ScriptNotice>>;
+    // Multiplayer host: spells that have reached the character of another player (Npc::reportNetMagic, MP-33), for
+    // NetWorldSync to send to that player; kept until taken, at most MaxNetHits of them.
+    void                 addNetMagic(const NetProtocol::MagicHit& m);
+    auto                 takeNetMagic() -> std::vector<NetProtocol::MagicHit>;
+    // Multiplayer client: what the scripts of this world did to the hit points or mana of another player's character
+    // (MP-33), for NetWorldSync to send to the host; kept until taken, at most MaxNetHits of them.
+    void                 addNetAttributeChange(const NetProtocol::AttributeChange& c);
+    auto                 takeNetAttributeChanges() -> std::vector<NetProtocol::AttributeChange>;
     // Multiplayer client: what putting items on and taking them off has changed in the stats of the local hero since
     // the last call (Inventory::setSlot). The host's copy of the hero equips the same items and gets the same change
     // on its own (MP-23), so NetWorldSync leaves it out of what the hero's world reports (MP-29).
@@ -350,6 +358,8 @@ class World final {
     std::vector<RemotePlayer>             remotePl;
     std::vector<NetProtocol::Hit>         netHits;
     std::vector<std::pair<uint32_t,NetProtocol::ScriptNotice>> netNotices;
+    std::vector<NetProtocol::MagicHit>    netMagic;
+    std::vector<NetProtocol::AttributeChange> netAttributeChanges;
     NetProtocol::Stats                    netStatShift;
     std::vector<NetProtocol::PlayerItem>  netItemEvents;
     std::vector<NetProtocol::PlayerMob>   netMobEvents;

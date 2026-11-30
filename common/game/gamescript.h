@@ -212,6 +212,7 @@ class GameScript final {
     void  initNetXp();
     void  netGiveXp(int32_t xp);
     void  netMagicHurtNpc(std::shared_ptr<zenkit::INpc> slf, std::shared_ptr<zenkit::INpc> oth, int32_t damage);
+    void  netChangeAttribute(Npc& npc, int atr, int val);
     void  loadDialogOU();
 
     Item* findItem(zenkit::IItem* handle);
