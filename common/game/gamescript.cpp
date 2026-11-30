@@ -2424,10 +2424,10 @@ void GameScript::npc_changeattribute(std::shared_ptr<zenkit::INpc> npcRef, int a
   if(npc==nullptr || atr<0)
     return;
   if(npc->changeAttribute(Attribute(atr),val))
-    reportNetAttribute(*npc,atr,val);
+    netChangeAttribute(*npc,atr,val);
   }
 
-void GameScript::reportNetAttribute(Npc& npc, int atr, int val) {
+void GameScript::netChangeAttribute(Npc& npc, int atr, int val) {
   // multiplayer client: the host owns the stats of the other players' characters (MP-29); what this world's scripts
   // do to their hit points or mana (a heal cast on them, the life a drain spell gives back) goes there (MP-33)
   if(!Gothic::inst().isNetClient() || (atr!=ATR_HITPOINTS && atr!=ATR_MANA) || !npc.isNetPlayer())
