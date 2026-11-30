@@ -784,6 +784,18 @@ bool MoveAlgo::isClimb() const {
   return flags==ClimbUp;
   }
 
+void MoveAlgo::netSetWater(State f) {
+  if(f!=Run && f!=InWater && f!=Swim && f!=Dive)
+    return;
+  if(flags==f)
+    return;
+  if(flags==Dive)
+    npc.setDirectionY(0); // up again: no longer bent down or up
+  if((f==Dive) != (flags==Dive))
+    diveStart = npc.world().tickCount();
+  flags = f;
+  }
+
 bool MoveAlgo::isInWater() const {
   return flags==InWater;
   }

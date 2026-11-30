@@ -20,7 +20,7 @@
 namespace NetProtocol {
 
   // bump on every incompatible change of any message
-  constexpr uint16_t Version = 23;
+  constexpr uint16_t Version = 24;
   // "OGMP", identifies OpenGothic multiplayer traffic
   constexpr uint32_t Magic   = 0x504D474F;
 
@@ -167,10 +167,17 @@ namespace NetProtocol {
     float       rotation    = 0;   // degrees, Npc::rotation()
     uint32_t    bodyState   = 0;   // BodyState, Npc::bodyStateMasked()
     uint16_t    anim        = 0;   // AnimationSolver::Anim last started by the character
-    uint8_t     walkMode    = 0;   // WalkBit
+    uint8_t     walkMode    = 0;   // WalkBit, with being in water, swimming or diving (MP-35)
     uint8_t     weaponState = 0;   // WeaponState
     uint32_t    spell       = 0;   // script symbol of the rune or scroll in hand (weaponState Mage), 0: none (MP-18);
                                    // the weapons the character has on come with PlayerInventory (MP-23)
+    float       pitch       = 0;   // degrees, -90..90, Npc::rotationY(): up or down while diving (MP-35)
+    uint8_t     flags       = 0;   // Flag
+
+    enum Flag : uint8_t {
+      Torch    = 1<<0, // the character holds a burning torch (MP-35)
+      AllFlags = (1<<1)-1,
+      };
     // while the character uses a mob (MP-24): the names of the animations playing, like NpcState::anims (at most
     // MaxNpcAnims of MaxAnimNameLength); empty otherwise, when anim says what the character does
     std::vector<std::string> anims;
