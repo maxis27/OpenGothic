@@ -548,6 +548,22 @@ void Npc::setWalkMode(WalkBit m) {
   wlkMode = m & (WalkBit::WM_Run | WalkBit::WM_Walk | WalkBit::WM_Sneak);
   }
 
+void Npc::netSetWalkMode(WalkBit m) {
+  setWalkMode(m);
+  if(aiPolicy!=NpcProcessPolicy::NetProxy)
+    return; // moves by itself
+  auto st = MoveAlgo::Run;
+  if(bool(m & WalkBit::WM_Dive))
+    st = MoveAlgo::Dive;
+  else if(bool(m & WalkBit::WM_Swim))
+    st = MoveAlgo::Swim;
+  else if(bool(m & WalkBit::WM_Water))
+    st = MoveAlgo::InWater;
+  if((st==MoveAlgo::Swim || st==MoveAlgo::Dive) && !hasSwimAnimations())
+    st = MoveAlgo::InWater;
+  mvAlgo.netSetWater(st);
+  }
+
 WalkBit Npc::walkMode() const {
   auto wlk = wlkMode;
   if(mvAlgo.isDive())

@@ -155,6 +155,8 @@ void write(Writer& w, const PlayerState& m) {
   w.u8 (m.walkMode);
   w.u8 (m.weaponState);
   w.u32(m.spell);
+  w.f32(m.pitch);
+  w.u8 (m.flags);
   const size_t anims = m.anims.size()<MaxNpcAnims ? m.anims.size() : MaxNpcAnims;
   w.u8 (uint8_t(anims));
   for(size_t a=0; a<anims; ++a)
@@ -591,7 +593,8 @@ std::optional<Message> readPlayerState(Reader& r) {
   if(!r.u32(m.playerId) || !r.u32(m.entityId) || m.entityId==0 || !r.u32(m.seq) || !r.u32(m.time) ||
      !r.f32(m.x) || !r.f32(m.y) || !r.f32(m.z) || !r.f32(m.rotation) ||
      !r.u32(m.bodyState) || !r.u16(m.anim) || !r.u8(m.walkMode) || !r.u8(m.weaponState) ||
-     !r.u32(m.spell) || !r.u8(anims) || anims>MaxNpcAnims)
+     !r.u32(m.spell) || !r.f32(m.pitch) || m.pitch<-90.f || m.pitch>90.f ||
+     !r.u8(m.flags) || (m.flags & ~PlayerState::AllFlags)!=0 || !r.u8(anims) || anims>MaxNpcAnims)
     return std::nullopt;
   m.anims.resize(anims);
   for(auto& a:m.anims)

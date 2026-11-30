@@ -119,6 +119,8 @@ class Npc final {
     // the local player or, in multiplayer, the character of another player: whoever npcs react to as to a player (MP-21)
     bool       isAnyPlayer() const;
     void       setWalkMode(WalkBit m);
+    // multiplayer: the walk mode of a character moved by the network, with being in water, swimming or diving (MP-35)
+    void       netSetWalkMode(WalkBit m);
     WalkBit    walkMode() const;
     void       tick(uint64_t dt);
     void       tickAnimationTags();

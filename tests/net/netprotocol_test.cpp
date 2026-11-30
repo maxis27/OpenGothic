@@ -127,6 +127,20 @@ void testEncoding() {
         state->spell==0x1234,
         "PlayerState round trip");
   check(state!=nullptr && state->anims.empty(), "PlayerState without mob animations round trip");
+  PlayerState diver{4, 17, 3};
+  diver.walkMode = 16; // WalkBit::WM_Dive
+  diver.pitch    = -40.f;
+  diver.flags    = PlayerState::Torch;
+  auto dv = roundTrip(diver, s);
+  check(dv!=nullptr && dv->walkMode==16 && dv->pitch==-40.f && dv->flags==PlayerState::Torch,
+        "PlayerState of a diver with a torch round trip");
+  diver.pitch = 91.f;
+  auto steep = encode(diver);
+  check(!decode(steep.data(), steep.size()), "PlayerState with pitch beyond 90 degrees is refused");
+  diver.pitch = 0.f;
+  diver.flags = uint8_t(PlayerState::AllFlags+1);
+  auto diverFlags = encode(diver);
+  check(!decode(diverFlags.data(), diverFlags.size()), "PlayerState with unknown flags is refused");
   PlayerState mobUser{4, 17, 2};
   mobUser.anims = {"T_DOOR_FRONT_S0_2_S1", "S_CHESTSMALL_S1"};
   auto mu = roundTrip(mobUser, s);

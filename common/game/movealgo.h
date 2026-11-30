@@ -66,6 +66,10 @@ class MoveAlgo final {
 
     bool    startClimb(JumpStatus ani);
     void    startDive();
+    // multiplayer: a character moved by the network (NetProxy, its MoveAlgo doesn't tick) is in water, swims or
+    // dives as its player's does (MP-35); f: Run, InWater, Swim or Dive. Without the side effects of entering the
+    // water (weapon, torch), which the player's state brings too
+    void    netSetWater(State f);
 
     bool    isFalling() const;
     bool    isSlide()   const;

@@ -769,7 +769,7 @@ void applyNpcStates(World& world) {
 
     auto& hp = npc->handle().attribute[ATR_HITPOINTS];
     hp = std::clamp(s.hp, 1, std::max(npc->handle().attribute[ATR_HITPOINTSMAX], 1)); // 0 only by netDown
-    npc->setWalkMode(WalkBit(s.walkMode));
+    npc->netSetWalkMode(WalkBit(s.walkMode)); // swims in its animations, see netPlayAnims
     if(s.anims!=n.anims) {
       npc->netPlayAnims(n.anims, s.anims, bs);
       n.anims = s.anims;
@@ -835,6 +835,9 @@ void sendState(NetSession& session, World& world) {
   s.weaponState = uint8_t(pl.weaponState());
   if(auto it = pl.inventory().activeWeapon(); it!=nullptr && pl.weaponState()==WeaponState::Mage)
     s.spell = uint32_t(it->clsId());
+  s.pitch       = std::clamp(pl.rotationY(), -90.f, 90.f);
+  if(pl.isUsingTorch())
+    s.flags |= NetSession::PlayerState::Torch;
   // using a mob, the hero plays the mob's animations: the copies play the same ones (MP-24)
   // and so do they in a magic state (frozen, asleep, whirled up, ...): its animations are the scripts' (MP-33)
   if(pl.interactive()!=nullptr || (pl.hasAiState() && !pl.isDown()))
@@ -1417,7 +1420,9 @@ bool isMovementLoop(uint16_t a) {
 // plays the animation of the state the character is in, as PlayerMovement does for the local hero
 void applyAnim(World::RemotePlayer& r, const NetSession::PlayerState& s, float turnSpeed) {
   auto& npc = *r.npc;
-  npc.setWalkMode(WalkBit(s.walkMode));
+  // in water the movement animations are the swimming and diving ones (MP-35)
+  npc.netSetWalkMode(WalkBit(s.walkMode));
+  npc.setDirectionY(s.pitch); // only while diving
 
   // standing still doesn't cut a blow short, like in PlayerMovement::implMove; while the player charges or
   // casts a spell (animations started by the spell, not by setAnim) its character keeps the spell's animation
@@ -1435,6 +1440,16 @@ void applyAnim(World::RemotePlayer& r, const NetSession::PlayerState& s, float t
   if(s.anim==AnimationSolver::Anim::Idle && std::fabs(turnSpeed)>=30.f)
     turn = turnSpeed>0 ? -1 : 1;
   npc.setAnimRotate(turn);
+  }
+
+// the character holds a burning torch as long as its player's does (MP-35): lighting one is the use of the item,
+// whose animation the copy replays (replayItem), but the light is Inventory::use's own doing, and putting it out or
+// losing it in the water has no message of its own. Not while the character uses a mob: the events of its
+// animations take the torch in and out of the hand like they do for the player's character
+void applyTorch(Npc& npc, const NetSession::PlayerState& s) {
+  if(!s.anims.empty() || npc.interactive()!=nullptr)
+    return;
+  npc.setTorch((s.flags & NetSession::PlayerState::Torch)!=0);
   }
 
 // items a character wears or has in a weapon slot, which Inventory::use equips rather than uses
@@ -1620,6 +1635,7 @@ void applyStates(NetSession& session, World& world) {
     if(anims.empty())
       applyAnim(r, *cur.state, turn*1000.f/float(TurnWindow)); else
       r.anim = cur.state->anim;
+    applyTorch(*r.npc, *cur.state);
 
     // attacks at the moment of the player's movement they were started in, with its weapon drawn
     while(!r.attacks.empty() && int64_t(r.attacks.front().time)<=t) {
