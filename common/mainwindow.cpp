@@ -24,6 +24,7 @@
 #include "utils/gthfont.h"
 #include "utils/dbgpainter.h"
 
+#include "mcp/mcpgametools.h"
 #include "commandline.h"
 #include "gothic.h"
 
@@ -112,9 +113,13 @@ MainWindow::MainWindow(Device& device)
 
   displayPos = Shortcut(*this,Event::M_Alt,Event::K_P);
   displayPos.onActivated.bind(this, &MainWindow::onMarvinKey<Event::K_P>);
+
+  if(CommandLine::inst().mcpPort()!=0)
+    mcp = std::make_unique<McpGameTools>(*this, CommandLine::inst().mcpPort());
   }
 
 MainWindow::~MainWindow() {
+  mcp.reset();
   GameMusic::inst().stopMusic();
   Gothic::inst().cancelLoading();
   device.waitIdle();
@@ -1239,6 +1244,9 @@ void MainWindow::render(){
   try {
     static uint64_t time=Application::tickCount();
 
+    if(mcp!=nullptr)
+      mcp->tick();
+
     static bool once=true;
     if(once) {
       Gothic::inst().emitGlobalSoundWav("GAMESTART.WAV");
@@ -1294,6 +1302,8 @@ void MainWindow::render(){
     renderer.draw(backbuf,enc,cmdId,uiMesh[cmdId],numMesh[cmdId],inventory,video);
     }
     sync = device.submit(cmd);
+    if(mcp!=nullptr)
+      mcp->onFrameSubmitted();
     device.present(swapchain);
     cmdId = (cmdId+1u)%Resources::MaxFramesInFlight;
 

@@ -310,6 +310,7 @@ class Npc final {
     void      setDetectedMob(Interactive* id);
 
     bool      isInState  (ScriptFn stateFn) const;
+    auto      aiStateName() const -> std::string_view { return aiState.hint; }
     bool      isInRoutine(ScriptFn stateFn) const;
     bool      wasInState (ScriptFn stateFn) const;
     uint64_t  stateTime() const;

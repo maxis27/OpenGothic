@@ -1,0 +1,883 @@
+#include "mcpgametools.h"
+
+#include <Tempest/Application>
+#include <Tempest/Log>
+#include <Tempest/MemWriter>
+#include <Tempest/TextCodec>
+
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+
+#include "world/objects/npc.h"
+#include "world/objects/item.h"
+#include "world/objects/interactive.h"
+#include "world/world.h"
+#include "utils/fileutil.h"
+#include "utils/string_frm.h"
+#include "mainwindow.h"
+#include "gothic.h"
+
+using namespace Tempest;
+
+using JsonWriter = rapidjson::Writer<rapidjson::StringBuffer>;
+
+static constexpr size_t   MaxMessages      = 50;
+static constexpr uint64_t ScreenshotTimeout = 5000;
+
+static const struct {
+  const char*      name;
+  KeyCodec::Action action;
+  } gameActions[] = {
+  {"Forward",       KeyCodec::Forward},
+  {"Back",          KeyCodec::Back},
+  {"Left",          KeyCodec::Left},
+  {"Right",         KeyCodec::Right},
+  {"RotateL",       KeyCodec::RotateL},
+  {"RotateR",       KeyCodec::RotateR},
+  {"Jump",          KeyCodec::Jump},
+  {"ActionGeneric", KeyCodec::ActionGeneric},
+  {"ActionLeft",    KeyCodec::ActionLeft},
+  {"ActionRight",   KeyCodec::ActionRight},
+  {"Parade",        KeyCodec::Parade},
+  {"Walk",          KeyCodec::Walk},
+  {"Sneak",         KeyCodec::Sneak},
+  {"Weapon",        KeyCodec::Weapon},
+  {"Inventory",     KeyCodec::Inventory},
+  {"Status",        KeyCodec::Status},
+  {"Log",           KeyCodec::Log},
+  {"Map",           KeyCodec::Map},
+  {"Heal",          KeyCodec::Heal},
+  {"Potion",        KeyCodec::Potion},
+  {"LookBack",      KeyCodec::LookBack},
+  {"FirstPerson",   KeyCodec::FirstPerson},
+  };
+
+static const struct {
+  const char*            name;
+  Event::KeyType key;
+  } keyNames[] = {
+  {"Escape", Event::K_ESCAPE},   {"Esc",      Event::K_ESCAPE},
+  {"Return", Event::K_Return},   {"Enter",    Event::K_Return},
+  {"Space",  Event::K_Space},    {"Tab",      Event::K_Tab},
+  {"Back",   Event::K_Back},     {"Backspace",Event::K_Back},
+  {"Delete", Event::K_Delete},   {"Insert",   Event::K_Insert},
+  {"Home",   Event::K_Home},     {"End",      Event::K_End},
+  {"PageUp", Event::K_PageUp},   {"PageDown", Event::K_PageDown},
+  {"Up",     Event::K_Up},       {"Down",     Event::K_Down},
+  {"Left",   Event::K_Left},     {"Right",    Event::K_Right},
+  {"LShift", Event::K_LShift},   {"RShift",   Event::K_RShift},
+  {"Shift",  Event::K_LShift},
+  {"LCtrl",  Event::K_LControl}, {"RCtrl",    Event::K_RControl},
+  {"Ctrl",   Event::K_LControl},
+  {"LAlt",   Event::K_LAlt},     {"RAlt",     Event::K_RAlt},
+  {"Alt",    Event::K_LAlt},
+  };
+
+static const char* bodyStateNames[] = {
+  "STAND", "WALK", "SNEAK", "RUN", "SPRINT", "SWIM", "CRAWL", "DIVE", "JUMP", "CLIMB", "FALL", "SIT", "LIE",
+  "INVENTORY", "ITEMINTERACT", "MOBINTERACT", "MOBINTERACT_INTERRUPT", "TAKEITEM", "DROPITEM", "THROWITEM",
+  "PICKPOCKET", "STUMBLE", "UNCONSCIOUS", "DEAD", "AIMNEAR", "AIMFAR", "HIT", "PARADE", "CASTING", "PETRIFIED",
+  "CONTROLLING", "MAX",
+  };
+
+// Daedalus scripts store text in the Windows code page of their localization; JSON needs UTF-8.
+static const uint16_t cp1250[128] = {
+  0x20AC, 0xFFFD, 0x201A, 0xFFFD, 0x201E, 0x2026, 0x2020, 0x2021,
+  0xFFFD, 0x2030, 0x0160, 0x2039, 0x015A, 0x0164, 0x017D, 0x0179,
+  0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+  0xFFFD, 0x2122, 0x0161, 0x203A, 0x015B, 0x0165, 0x017E, 0x017A,
+  0x00A0, 0x02C7, 0x02D8, 0x0141, 0x00A4, 0x0104, 0x00A6, 0x00A7,
+  0x00A8, 0x00A9, 0x015E, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x017B,
+  0x00B0, 0x00B1, 0x02DB, 0x0142, 0x00B4, 0x00B5, 0x00B6, 0x00B7,
+  0x00B8, 0x0105, 0x015F, 0x00BB, 0x013D, 0x02DD, 0x013E, 0x017C,
+  0x0154, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x0139, 0x0106, 0x00C7,
+  0x010C, 0x00C9, 0x0118, 0x00CB, 0x011A, 0x00CD, 0x00CE, 0x010E,
+  0x0110, 0x0143, 0x0147, 0x00D3, 0x00D4, 0x0150, 0x00D6, 0x00D7,
+  0x0158, 0x016E, 0x00DA, 0x0170, 0x00DC, 0x00DD, 0x0162, 0x00DF,
+  0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7,
+  0x010D, 0x00E9, 0x0119, 0x00EB, 0x011B, 0x00ED, 0x00EE, 0x010F,
+  0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7,
+  0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
+  };
+
+static const uint16_t cp1251[128] = {
+  0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021,
+  0x20AC, 0x2030, 0x0409, 0x2039, 0x040A, 0x040C, 0x040B, 0x040F,
+  0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+  0xFFFD, 0x2122, 0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F,
+  0x00A0, 0x040E, 0x045E, 0x0408, 0x00A4, 0x0490, 0x00A6, 0x00A7,
+  0x0401, 0x00A9, 0x0404, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x0407,
+  0x00B0, 0x00B1, 0x0406, 0x0456, 0x0491, 0x00B5, 0x00B6, 0x00B7,
+  0x0451, 0x2116, 0x0454, 0x00BB, 0x0458, 0x0405, 0x0455, 0x0457,
+  0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417,
+  0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F,
+  0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427,
+  0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F,
+  0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437,
+  0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F,
+  0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447,
+  0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F,
+  };
+
+static const uint16_t cp1252[128] = {
+  0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+  0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD,
+  0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+  0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178,
+  0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7,
+  0x00A8, 0x00A9, 0x00AA, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x00AF,
+  0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4, 0x00B5, 0x00B6, 0x00B7,
+  0x00B8, 0x00B9, 0x00BA, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x00BF,
+  0x00C0, 0x00C1, 0x00C2, 0x00C3, 0x00C4, 0x00C5, 0x00C6, 0x00C7,
+  0x00C8, 0x00C9, 0x00CA, 0x00CB, 0x00CC, 0x00CD, 0x00CE, 0x00CF,
+  0x00D0, 0x00D1, 0x00D2, 0x00D3, 0x00D4, 0x00D5, 0x00D6, 0x00D7,
+  0x00D8, 0x00D9, 0x00DA, 0x00DB, 0x00DC, 0x00DD, 0x00DE, 0x00DF,
+  0x00E0, 0x00E1, 0x00E2, 0x00E3, 0x00E4, 0x00E5, 0x00E6, 0x00E7,
+  0x00E8, 0x00E9, 0x00EA, 0x00EB, 0x00EC, 0x00ED, 0x00EE, 0x00EF,
+  0x00F0, 0x00F1, 0x00F2, 0x00F3, 0x00F4, 0x00F5, 0x00F6, 0x00F7,
+  0x00F8, 0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x00FD, 0x00FE, 0x00FF,
+  };
+
+static bool isUtf8(std::string_view s) {
+  for(size_t i=0; i<s.size();) {
+    const uint8_t c = uint8_t(s[i]);
+    size_t        n = 0;
+    if(c<0x80)
+      n = 0;
+    else if((c&0xE0)==0xC0 && c>=0xC2)
+      n = 1;
+    else if((c&0xF0)==0xE0)
+      n = 2;
+    else if((c&0xF8)==0xF0 && c<=0xF4)
+      n = 3;
+    else
+      return false;
+    if(i+n>=s.size() && n>0)
+      return false;
+    for(size_t k=1; k<=n; ++k)
+      if((uint8_t(s[i+k])&0xC0)!=0x80)
+        return false;
+    i += n+1;
+    }
+  return true;
+  }
+
+static std::string gameText(std::string_view s) {
+  if(isUtf8(s))
+    return std::string(s);
+
+  const uint16_t* table = cp1250;
+  switch(ScriptLang(Gothic::inst().settingsGetI("GAME", "language"))) {
+    case ScriptLang::RU:
+      table = cp1251;
+      break;
+    case ScriptLang::FR:
+    case ScriptLang::ES:
+    case ScriptLang::IT:
+      table = cp1252;
+      break;
+    default:
+      // PL, CZ, and DE/EN (their letters are the same in 1250 and 1252)
+      break;
+    }
+
+  std::string ret;
+  ret.reserve(s.size()+s.size()/2);
+  for(char ch:s) {
+    const uint8_t c = uint8_t(ch);
+    if(c<0x80) {
+      ret.push_back(ch);
+      continue;
+      }
+    const uint32_t u = table[c-0x80];
+    if(u<0x800) {
+      ret.push_back(char(0xC0 | (u>>6)));
+      ret.push_back(char(0x80 | (u&0x3F)));
+      } else {
+      ret.push_back(char(0xE0 | (u>>12)));
+      ret.push_back(char(0x80 | ((u>>6)&0x3F)));
+      ret.push_back(char(0x80 | (u&0x3F)));
+      }
+    }
+  return ret;
+  }
+
+static bool iequals(std::string_view a, std::string_view b) {
+  if(a.size()!=b.size())
+    return false;
+  for(size_t i=0; i<a.size(); ++i)
+    if(std::tolower(uint8_t(a[i]))!=std::tolower(uint8_t(b[i])))
+      return false;
+  return true;
+  }
+
+static bool icontains(std::string_view str, std::string_view sub) {
+  auto it = std::search(str.begin(), str.end(), sub.begin(), sub.end(), [](char a, char b) {
+    return std::tolower(uint8_t(a))==std::tolower(uint8_t(b));
+    });
+  return it!=str.end();
+  }
+
+static std::string_view weaponStateName(WeaponState ws) {
+  switch(ws) {
+    case WeaponState::NoWeapon: return "none";
+    case WeaponState::Fist:     return "fist";
+    case WeaponState::W1H:      return "1h";
+    case WeaponState::W2H:      return "2h";
+    case WeaponState::Bow:      return "bow";
+    case WeaponState::CBow:     return "crossbow";
+    case WeaponState::Mage:     return "magic";
+    }
+  return "none";
+  }
+
+static std::string_view symbolName(World& world, size_t id) {
+  if(auto s = world.script().findSymbol(id))
+    return s->name();
+  return "";
+  }
+
+static void writeStr(JsonWriter& w, std::string_view s) {
+  const auto u = gameText(s);
+  w.String(u.data(), rapidjson::SizeType(u.size()));
+  }
+
+static void writeVec(JsonWriter& w, const Vec3& v) {
+  w.StartArray();
+  w.Int(int(std::lround(v.x)));
+  w.Int(int(std::lround(v.y)));
+  w.Int(int(std::lround(v.z)));
+  w.EndArray();
+  }
+
+static void writeNpcBase(JsonWriter& w, World& world, Npc& npc) {
+  w.Key("name");      writeStr(w, npc.displayName());
+  w.Key("instance");  writeStr(w, symbolName(world, npc.instanceSymbol()));
+  w.Key("position");  writeVec(w, npc.position());
+  w.Key("rotation");  w.Int(int(std::lround(std::remainder(npc.rotation(), 360.f))));
+  w.Key("hp");        w.Int(npc.attribute(ATR_HITPOINTS));
+  w.Key("hpMax");     w.Int(npc.attribute(ATR_HITPOINTSMAX));
+  w.Key("level");     w.Int(npc.level());
+  w.Key("guild");     w.Uint(npc.guild());
+  w.Key("weapon");    writeStr(w, weaponStateName(npc.weaponState()));
+  w.Key("bodyState"); writeStr(w, bodyStateNames[uint32_t(npc.bodyState()) & 0x1F]);
+  w.Key("aiState");   writeStr(w, npc.aiStateName());
+  w.Key("dead");      w.Bool(npc.isDead());
+  w.Key("unconscious"); w.Bool(npc.isUnconscious());
+  }
+
+McpGameTools::McpGameTools(MainWindow& owner, uint16_t port)
+  :owner(owner), server(port) {
+  marvin.print.bind(this, &McpGameTools::onMarvinPrint);
+  Gothic::inst().onPrint      .bind(this, &McpGameTools::onPrint);
+  Gothic::inst().onPrintScreen.bind(this, &McpGameTools::onPrintScreen);
+  Gothic::inst().onStartLoading.bind(this, &McpGameTools::onStartLoading);
+  setupTools();
+  server.start();
+  }
+
+McpGameTools::~McpGameTools() {
+  Gothic::inst().onPrint      .ubind(this, &McpGameTools::onPrint);
+  Gothic::inst().onPrintScreen.ubind(this, &McpGameTools::onPrintScreen);
+  Gothic::inst().onStartLoading.ubind(this, &McpGameTools::onStartLoading);
+  }
+
+void McpGameTools::onStartLoading() {
+  messages.clear();
+  }
+
+void McpGameTools::tick() {
+  server.poll();
+  }
+
+void McpGameTools::setupTools() {
+  auto add = [this](const char* name, const char* desc, const char* schema, void (McpGameTools::*fn)(McpServer::Call&)) {
+    McpServer::Tool t;
+    t.name        = name;
+    t.description = desc;
+    t.inputSchema = schema;
+    t.run         = [this, fn](McpServer::Call& c) { (this->*fn)(c); };
+    server.addTool(std::move(t));
+    };
+
+  static const char* noArgs = R"({"type":"object","properties":{}})";
+
+  add("game_status",
+      "Game state: menu/loading/video/in_game, open UI (main menu, dialog with its choices, inventory, document), "
+      "world name, game time, FPS and recent on-screen messages.",
+      noArgs, &McpGameTools::gameStatus);
+  add("get_player",
+      "Player character: position, rotation, attributes, experience, weapon mode, body state, focused object.",
+      noArgs, &McpGameTools::getPlayer);
+  add("list_npcs",
+      "NPCs near the player, nearest first. The returned id can be passed to get_inventory and turn; "
+      "ids change when NPCs are added or removed (spawn, death), so list again after that.",
+      R"({"type":"object","properties":{)"
+      R"("radius":{"type":"number","description":"Search radius in cm, default 3000"},)"
+      R"("name":{"type":"string","description":"Case-insensitive substring of display name or instance name"},)"
+      R"("limit":{"type":"integer","description":"Maximum number of NPCs, default 30"}}})",
+      &McpGameTools::listNpcs);
+  add("get_inventory",
+      "Inventory of the player, or of an NPC given its id from list_npcs.",
+      R"({"type":"object","properties":{"npc":{"type":"integer","description":"NPC id from list_npcs; player when omitted"}}})",
+      &McpGameTools::getInventory);
+  add("screenshot",
+      "Captures the next rendered frame, including HUD and menus.",
+      R"({"type":"object","properties":{)"
+      R"("max_width":{"type":"integer","description":"Downscale to this width, default 1024"},)"
+      R"("format":{"type":"string","enum":["jpg","png"],"description":"Default jpg"}}})",
+      &McpGameTools::screenshot);
+  add("console",
+      "Runs a Marvin console command, as typed in the F2 console (e.g. 'goto waypoint NW_CITY_HABOUR_01', "
+      "'insert ItMw_1h_Bau_Mace', 'set time 12 0', 'cheat god', 'goto pos 0 0 0').",
+      R"({"type":"object","properties":{"command":{"type":"string"}},"required":["command"]})",
+      &McpGameTools::console);
+  add("press_keys",
+      "Presses keys together, holds them, then releases them in reverse order. A key is either a game action "
+      "(Forward, Back, Left, Right, RotateL, RotateR, Jump, ActionGeneric, ActionLeft, ActionRight, Parade, Walk, "
+      "Sneak, Weapon, Inventory, Status, Log, Map, Heal, Potion, LookBack, FirstPerson) mapped through the "
+      "player's key bindings, or a physical key (A-Z, 0-9, F1-F12, Escape, Return, Space, Tab, Back, Delete, "
+      "Up, Down, Left, Right, LShift, LCtrl, LAlt, MouseLeft, MouseRight, MouseMiddle). Prefix with 'key:' to "
+      "force the physical key when the name is also an action (e.g. 'key:Left'). Menus and dialogs use Up, "
+      "Down, Return and Escape.",
+      R"({"type":"object","properties":{)"
+      R"("keys":{"type":"array","items":{"type":"string"}},)"
+      R"("hold_ms":{"type":"integer","description":"How long to hold, default 100, max 30000"}},"required":["keys"]})",
+      &McpGameTools::pressKeys);
+  add("turn",
+      "Turns the player: by a relative angle, to an absolute angle, towards an NPC, or towards a position.",
+      R"({"type":"object","properties":{)"
+      R"("degrees":{"type":"number","description":"Relative turn, positive turns left, counter-clockwise seen from above"},)"
+      R"("angle":{"type":"number","description":"Absolute rotation as reported by get_player"},)"
+      R"("npc":{"type":"integer","description":"NPC id from list_npcs"},)"
+      R"("x":{"type":"number"},"z":{"type":"number"}}})",
+      &McpGameTools::turn);
+  add("new_game",
+      "Starts a new game, like New Game in the main menu.",
+      R"({"type":"object","properties":{"world":{"type":"string","description":"World file, default from game settings, e.g. newworld.zen"}}})",
+      &McpGameTools::newGame);
+  add("load_game",
+      "Loads a save slot (1-20, or 0 for the quick save).",
+      R"({"type":"object","properties":{"slot":{"type":"integer"}},"required":["slot"]})",
+      &McpGameTools::loadGame);
+  add("save_game",
+      "Saves the game to a slot (1-20, or 0 for the quick save).",
+      R"({"type":"object","properties":{"slot":{"type":"integer"},"name":{"type":"string"}},"required":["slot"]})",
+      &McpGameTools::saveGame);
+  add("wait",
+      "Lets the game run, for a time or until a condition: 'in_game' (world loaded, no loading screen or video) "
+      "or 'idle' (no loading or saving in progress). Intro videos need Escape (press_keys) to be skipped.",
+      R"({"type":"object","properties":{)"
+      R"("ms":{"type":"integer","description":"Time to wait, or timeout when 'until' is set. Default 1000 (60000 with 'until'), max 120000"},)"
+      R"("until":{"type":"string","enum":["in_game","idle"]}}})",
+      &McpGameTools::wait);
+  add("read_log",
+      "Last lines of the game log (log.txt).",
+      R"({"type":"object","properties":{)"
+      R"("lines":{"type":"integer","description":"Default 50, max 1000"},)"
+      R"("filter":{"type":"string","description":"Only lines containing this text"}}})",
+      &McpGameTools::readLog);
+  }
+
+void McpGameTools::gameStatus(McpServer::Call& c) {
+  auto&      g  = Gothic::inst();
+  const auto ld = g.checkLoading();
+
+  rapidjson::StringBuffer buf;
+  JsonWriter              w(buf);
+  w.StartObject();
+  w.Key("state");
+  if(ld==Gothic::LoadState::Loading || ld==Gothic::LoadState::Finalize)
+    w.String("loading");
+  else if(ld==Gothic::LoadState::Saving)
+    w.String("saving");
+  else if(owner.video.isActive())
+    w.String("video");
+  else if(g.world()==nullptr)
+    w.String("menu");
+  else
+    w.String("in_game");
+
+  w.Key("menuOpen");      w.Bool(owner.rootMenu.isActive());
+  w.Key("paused");        w.Bool(g.isPause());
+  w.Key("inventoryOpen"); w.Bool(owner.inventory.isActive());
+  w.Key("documentOpen");  w.Bool(owner.document.isActive());
+  w.Key("chapterOpen");   w.Bool(owner.chapter.isActive());
+  w.Key("fps");           w.Double(owner.fps.get());
+  w.Key("window");
+  w.StartArray(); w.Int(owner.w()); w.Int(owner.h()); w.EndArray();
+
+  if(auto world = g.world()) {
+    const auto t = world->time();
+    w.Key("world"); writeStr(w, world->name());
+    w.Key("day");   w.Int64(t.day());
+    w.Key("time");  writeStr(w, string_frm(int(t.hour()), ":", (t.minute()<10 ? "0" : ""), int(t.minute())));
+    }
+
+  w.Key("dialogOpen"); w.Bool(owner.dialogs.isActive());
+  if(owner.dialogs.isActive() && owner.dialogs.isChoiceMenuActive()) {
+    w.Key("dialogChoices");
+    w.StartArray();
+    for(auto& ch:owner.dialogs.choices())
+      writeStr(w, ch.title);
+    w.EndArray();
+    w.Key("dialogSelected"); w.Uint64(owner.dialogs.selectedChoice());
+    }
+
+  w.Key("messages");
+  w.StartArray();
+  for(auto& m:messages)
+    writeStr(w, m);
+  w.EndArray();
+  w.EndObject();
+  c.text(std::string_view(buf.GetString(), buf.GetSize()));
+  }
+
+void McpGameTools::getPlayer(McpServer::Call& c) {
+  auto world = Gothic::inst().world();
+  auto pl    = Gothic::inst().player();
+  if(world==nullptr || pl==nullptr)
+    return c.error("no player: game is not running");
+
+  rapidjson::StringBuffer buf;
+  JsonWriter              w(buf);
+  w.StartObject();
+  writeNpcBase(w, *world, *pl);
+  w.Key("mana");      w.Int(pl->attribute(ATR_MANA));
+  w.Key("manaMax");   w.Int(pl->attribute(ATR_MANAMAX));
+  w.Key("strength");  w.Int(pl->attribute(ATR_STRENGTH));
+  w.Key("dexterity"); w.Int(pl->attribute(ATR_DEXTERITY));
+  if(auto h = pl->handlePtr()) {
+    w.Key("exp");     w.Int(h->exp);
+    w.Key("expNext"); w.Int(h->exp_next);
+    w.Key("lp");      w.Int(h->lp);
+    }
+  w.Key("gold"); w.Uint64(pl->inventory().goldCount());
+  w.Key("world"); writeStr(w, world->name());
+  if(auto wp = world->findWayPoint(pl->position())) {
+    w.Key("nearestWaypoint"); writeStr(w, wp->name);
+    w.Key("nearestWaypointDistance"); w.Int(int(std::lround((wp->position()-pl->position()).length())));
+    }
+  if(auto mob = pl->interactive()) {
+    w.Key("interactive"); writeStr(w, mob->displayName());
+    }
+  if(auto fc = owner.player.focus()) {
+    w.Key("focus");
+    w.StartObject();
+    w.Key("name"); writeStr(w, fc.displayName());
+    if(fc.npc!=nullptr) {
+      w.Key("type"); w.String("npc");
+      for(uint32_t i=0; i<world->npcCount(); ++i)
+        if(world->npcById(i)==fc.npc) {
+          w.Key("id"); w.Uint(i);
+          }
+      }
+    else if(fc.item!=nullptr) {
+      w.Key("type"); w.String("item");
+      w.Key("instance"); writeStr(w, symbolName(*world, fc.item->clsId()));
+      }
+    else if(fc.interactive!=nullptr) {
+      w.Key("type"); w.String("interactive");
+      }
+    w.EndObject();
+    }
+  w.EndObject();
+  c.text(std::string_view(buf.GetString(), buf.GetSize()));
+  }
+
+void McpGameTools::listNpcs(McpServer::Call& c) {
+  auto world = Gothic::inst().world();
+  auto pl    = Gothic::inst().player();
+  if(world==nullptr || pl==nullptr)
+    return c.error("no world: game is not running");
+
+  const float  radius = float(c.num("radius", 3000));
+  const auto   filter = c.str("name");
+  const size_t limit  = size_t(std::max(1.0, c.num("limit", 30)));
+  const Vec3   at     = pl->position();
+
+  std::vector<std::pair<float,uint32_t>> found;
+  for(uint32_t i=0; i<world->npcCount(); ++i) {
+    auto npc = world->npcById(i);
+    if(npc==nullptr || npc==pl)
+      continue;
+    const float dist = (npc->position()-at).length();
+    if(dist>radius)
+      continue;
+    if(!filter.empty() && !icontains(npc->displayName(), filter) &&
+       !icontains(symbolName(*world, npc->instanceSymbol()), filter))
+      continue;
+    found.emplace_back(dist, i);
+    }
+  std::sort(found.begin(), found.end());
+  if(found.size()>limit)
+    found.resize(limit);
+
+  rapidjson::StringBuffer buf;
+  JsonWriter              w(buf);
+  w.StartArray();
+  for(auto& [dist, id]:found) {
+    auto npc = world->npcById(id);
+    w.StartObject();
+    w.Key("id");       w.Uint(id);
+    w.Key("distance"); w.Int(int(std::lround(dist)));
+    writeNpcBase(w, *world, *npc);
+    w.EndObject();
+    }
+  w.EndArray();
+  c.text(std::string_view(buf.GetString(), buf.GetSize()));
+  }
+
+Npc* McpGameTools::npcArg(McpServer::Call& c, std::string_view name) {
+  auto world = Gothic::inst().world();
+  if(world==nullptr)
+    return nullptr;
+  auto v = c.arg(name);
+  if(v==nullptr)
+    return Gothic::inst().player();
+  if(!v->IsUint() || v->GetUint()>=world->npcCount())
+    return nullptr;
+  return world->npcById(v->GetUint());
+  }
+
+void McpGameTools::getInventory(McpServer::Call& c) {
+  auto world = Gothic::inst().world();
+  auto npc   = npcArg(c, "npc");
+  if(world==nullptr || npc==nullptr)
+    return c.error("no such NPC, or game is not running");
+
+  rapidjson::StringBuffer buf;
+  JsonWriter              w(buf);
+  w.StartObject();
+  w.Key("owner"); writeStr(w, npc->displayName());
+  w.Key("items");
+  w.StartArray();
+  for(auto it = npc->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it) {
+    w.StartObject();
+    w.Key("instance"); writeStr(w, symbolName(*world, it->clsId()));
+    w.Key("name");     writeStr(w, it->displayName());
+    w.Key("count");    w.Uint64(it.count());
+    if(it.isEquipped()) {
+      w.Key("equipped"); w.Bool(true);
+      }
+    w.EndObject();
+    }
+  w.EndArray();
+  w.EndObject();
+  c.text(std::string_view(buf.GetString(), buf.GetSize()));
+  }
+
+void McpGameTools::screenshot(McpServer::Call& c) {
+  if(shotCall!=nullptr)
+    return c.error("another screenshot is in progress");
+  shotCall  = &c;
+  shotDone  = false;
+  shotWidth = uint32_t(std::clamp(c.num("max_width", 1024), 64.0, 8192.0));
+  shotPng   = c.str("format")=="png";
+  c.pending = [this](McpServer::Call& c) {
+    if(shotDone) {
+      shotCall = nullptr;
+      return true;
+      }
+    if(Application::tickCount()-c.startTime>ScreenshotTimeout) {
+      shotCall = nullptr;
+      c.error("no frame was rendered (is the window minimized?)");
+      return true;
+      }
+    return false;
+    };
+  }
+
+void McpGameTools::onFrameSubmitted() {
+  if(shotCall==nullptr || shotDone)
+    return;
+
+  auto sw = uint32_t(owner.swapchain.w());
+  auto sh = uint32_t(owner.swapchain.h());
+  if(sw==0 || sh==0)
+    return;
+
+  try {
+    captureFrame(sw, sh);
+    }
+  catch(const std::exception& e) {
+    shotCall->error(std::string("screenshot failed: ") + e.what());
+    }
+  shotDone = true;
+  }
+
+void McpGameTools::captureFrame(uint32_t sw, uint32_t sh) {
+  auto& device = owner.device;
+  // the frame we just submitted uses the same per-frame resources
+  owner.fence[owner.cmdId].wait();
+
+  auto img = device.attachment(TextureFormat::RGBA8, sw, sh);
+  {
+    CommandBuffer cmd;
+    {
+    auto enc = cmd.startEncoding(device);
+    owner.renderer.draw(img, enc, owner.cmdId, owner.uiMesh[owner.cmdId], owner.numMesh[owner.cmdId],
+                        owner.inventory, owner.video);
+    }
+    device.submit(cmd).wait();
+  }
+  auto src = device.readPixels(textureCast<const Texture2d&>(img));
+
+  // box-filter downscale; also forces opaque alpha
+  const uint32_t dw = std::min(shotWidth, sw);
+  const uint32_t dh = std::max(1u, uint32_t(uint64_t(sh)*dw/sw));
+  Pixmap         dst(dw, dh, TextureFormat::RGBA8);
+  auto           s  = reinterpret_cast<const uint8_t*>(src.data());
+  auto           d  = reinterpret_cast<uint8_t*>(dst.data());
+  for(uint32_t y=0; y<dh; ++y) {
+    const uint32_t y0 = y*sh/dh, y1 = std::max(y0+1, (y+1)*sh/dh);
+    for(uint32_t x=0; x<dw; ++x) {
+      const uint32_t x0 = x*sw/dw, x1 = std::max(x0+1, (x+1)*sw/dw);
+      uint32_t sum[3] = {};
+      for(uint32_t yy=y0; yy<y1; ++yy)
+        for(uint32_t xx=x0; xx<x1; ++xx) {
+          auto p = s + (size_t(yy)*sw + xx)*4;
+          sum[0] += p[0];
+          sum[1] += p[1];
+          sum[2] += p[2];
+          }
+      const uint32_t n = (y1-y0)*(x1-x0);
+      auto           o = d + (size_t(y)*dw + x)*4;
+      o[0] = uint8_t(sum[0]/n);
+      o[1] = uint8_t(sum[1]/n);
+      o[2] = uint8_t(sum[2]/n);
+      o[3] = 255;
+      }
+    }
+
+  std::vector<uint8_t> data;
+  MemWriter            wr(data);
+  dst.save(wr, shotPng ? "png" : "jpg");
+  shotCall->image(data, shotPng ? "image/png" : "image/jpeg");
+  }
+
+void McpGameTools::console(McpServer::Call& c) {
+  const auto cmd = c.str("command");
+  if(cmd.empty())
+    return c.error("missing command");
+  marvinOut.clear();
+  const bool ok = marvin.exec(cmd);
+  if(!ok)
+    return c.error(marvinOut.empty() ? std::string("unknown or invalid command") : gameText(marvinOut));
+  c.text(marvinOut.empty() ? std::string("ok") : gameText(marvinOut));
+  }
+
+void McpGameTools::onMarvinPrint(std::string_view s) {
+  if(!marvinOut.empty())
+    marvinOut += '\n';
+  marvinOut += s;
+  }
+
+void McpGameTools::onPrint(std::string_view s) {
+  messages.emplace_back(s);
+  if(messages.size()>MaxMessages)
+    messages.pop_front();
+  }
+
+void McpGameTools::onPrintScreen(std::string_view s, int, int, int, const GthFont&) {
+  onPrint(s);
+  }
+
+bool McpGameTools::parseKey(std::string_view name, Key& k) const {
+  bool physical = false;
+  if(name.substr(0, 4)=="key:") {
+    name.remove_prefix(4);
+    physical = true;
+    }
+
+  if(!physical) {
+    for(auto& a:gameActions) {
+      if(!iequals(name, a.name))
+        continue;
+      for(uint8_t i=Event::K_NoKey+1; i<Event::K_Last; ++i) {
+        if(owner.keycodec.tr(KeyEvent(Event::KeyType(i)))==a.action) {
+          k.key = Event::KeyType(i);
+          return true;
+          }
+        }
+      for(uint8_t i=Event::ButtonLeft; i<Event::ButtonLast; ++i) {
+        if(owner.keycodec.tr(MouseEvent(0, 0, Event::MouseButton(i)))==a.action) {
+          k.button = Event::MouseButton(i);
+          return true;
+          }
+        }
+      return false;
+      }
+    }
+
+  if(iequals(name, "MouseLeft"))   { k.button = Event::ButtonLeft;  return true; }
+  if(iequals(name, "MouseRight"))  { k.button = Event::ButtonRight; return true; }
+  if(iequals(name, "MouseMiddle")) { k.button = Event::ButtonMid;   return true; }
+  for(auto& n:keyNames) {
+    if(iequals(name, n.name)) {
+      k.key = n.key;
+      return true;
+      }
+    }
+  if(name.size()==1 && std::isalpha(uint8_t(name[0]))) {
+    k.key = Event::KeyType(Event::K_A + (std::toupper(uint8_t(name[0]))-'A'));
+    return true;
+    }
+  if(name.size()==1 && std::isdigit(uint8_t(name[0]))) {
+    k.key = Event::KeyType(Event::K_0 + (name[0]-'0'));
+    return true;
+    }
+  if(name.size()>=2 && (name[0]=='F' || name[0]=='f')) {
+    const int n = std::atoi(std::string(name.substr(1)).c_str());
+    if(1<=n && n<=12) {
+      k.key = Event::KeyType(Event::K_F1 + n - 1);
+      return true;
+      }
+    }
+  return false;
+  }
+
+void McpGameTools::keyEvent(const Key& k, bool down) {
+  if(k.button!=Event::ButtonNone) {
+    MouseEvent e(owner.w()/2, owner.h()/2, k.button, Event::M_NoModifier, 0, 0, down ? Event::MouseDown : Event::MouseUp);
+    if(down)
+      owner.mouseDownEvent(e); else
+      owner.mouseUpEvent(e);
+    return;
+    }
+  KeyEvent e(k.key, Event::M_NoModifier, down ? Event::KeyDown : Event::KeyUp);
+  if(down)
+    owner.keyDownEvent(e); else
+    owner.keyUpEvent(e);
+  }
+
+void McpGameTools::pressKeys(McpServer::Call& c) {
+  auto keys = c.arg("keys");
+  if(keys==nullptr || !keys->IsArray() || keys->Empty())
+    return c.error("'keys' must be a non-empty array of key names");
+
+  std::vector<Key> parsed;
+  for(auto& v:keys->GetArray()) {
+    Key k;
+    if(!v.IsString() || !parseKey(std::string_view(v.GetString(), v.GetStringLength()), k))
+      return c.error(std::string("unknown or unbound key: ") + (v.IsString() ? v.GetString() : "?"));
+    parsed.push_back(k);
+    }
+
+  const uint64_t hold = uint64_t(std::clamp(c.num("hold_ms", 100), 0.0, 30000.0));
+  for(auto& k:parsed)
+    keyEvent(k, true);
+
+  c.pending = [this, parsed, hold](McpServer::Call& c) {
+    if(Application::tickCount()-c.startTime<hold)
+      return false;
+    for(auto i=parsed.rbegin(); i!=parsed.rend(); ++i)
+      keyEvent(*i, false);
+    c.text("ok");
+    return true;
+    };
+  }
+
+void McpGameTools::turn(McpServer::Call& c) {
+  auto world = Gothic::inst().world();
+  auto pl    = Gothic::inst().player();
+  if(world==nullptr || pl==nullptr)
+    return c.error("no player: game is not running");
+
+  if(auto v = c.arg("degrees"); v!=nullptr && v->IsNumber()) {
+    pl->setDirection(pl->rotation() + float(v->GetDouble()));
+    }
+  else if(auto a = c.arg("angle"); a!=nullptr && a->IsNumber()) {
+    pl->setDirection(float(a->GetDouble()));
+    }
+  else if(c.arg("npc")!=nullptr) {
+    auto npc = npcArg(c, "npc");
+    if(npc==nullptr)
+      return c.error("no such NPC");
+    pl->setDirection(npc->position()-pl->position());
+    }
+  else if(c.arg("x")!=nullptr && c.arg("z")!=nullptr) {
+    const Vec3 to(float(c.num("x", 0)), 0, float(c.num("z", 0)));
+    pl->setDirection(to-pl->position());
+    }
+  else {
+    return c.error("give 'degrees', 'angle', 'npc', or 'x' and 'z'");
+    }
+  const float r = std::remainder(pl->rotation(), 360.f);
+  pl->setDirection(r);
+  c.text(string_frm("rotation: ", int(std::lround(r))));
+  }
+
+void McpGameTools::newGame(McpServer::Call& c) {
+  auto& g     = Gothic::inst();
+  auto  world = std::string(c.str("world", g.defaultWorld()));
+  g.onStartGame(world);
+  owner.rootMenu.closeAll();
+  c.text("starting new game in " + world + "; use wait with until='in_game'");
+  }
+
+void McpGameTools::loadGame(McpServer::Call& c) {
+  const int  slot  = int(c.num("slot", -1));
+  if(slot<0 || slot>20)
+    return c.error("slot must be 0..20");
+  string_frm fname("save_slot_", slot, ".sav");
+  if(!FileUtil::exists(TextCodec::toUtf16(fname.c_str())))
+    return c.error(std::string("save file not found: ") + fname.c_str());
+  Gothic::inst().load(fname);
+  owner.rootMenu.closeAll();
+  c.text(std::string("loading ") + fname.c_str() + "; use wait with until='in_game'");
+  }
+
+void McpGameTools::saveGame(McpServer::Call& c) {
+  const int slot = int(c.num("slot", -1));
+  if(slot<0 || slot>20)
+    return c.error("slot must be 0..20");
+  if(!Gothic::inst().isInGame())
+    return c.error("game is not running");
+  string_frm fname("save_slot_", slot, ".sav");
+  Gothic::inst().save(fname, c.str("name", "MCP"));
+  c.text(std::string("saving ") + fname.c_str() + "; use wait with until='idle'");
+  }
+
+void McpGameTools::wait(McpServer::Call& c) {
+  const auto until = std::string(c.str("until"));
+  if(!until.empty() && until!="in_game" && until!="idle")
+    return c.error("'until' must be 'in_game' or 'idle'");
+  const uint64_t ms = uint64_t(std::clamp(c.num("ms", until.empty() ? 1000 : 60000), 0.0, 120000.0));
+
+  c.pending = [this, until, ms](McpServer::Call& c) {
+    auto&      g    = Gothic::inst();
+    const bool idle = g.checkLoading()==Gothic::LoadState::Idle;
+    if(until=="idle" && idle) {
+      c.text("idle");
+      return true;
+      }
+    if(until=="in_game" && idle && g.world()!=nullptr && !owner.video.isActive()) {
+      c.text("in game");
+      return true;
+      }
+    if(Application::tickCount()-c.startTime<ms)
+      return false;
+    if(until.empty())
+      c.text("ok");
+    else if(owner.video.isActive())
+      c.text("timed out waiting for " + until + ": a video is playing, press Escape to skip it");
+    else
+      c.text("timed out waiting for " + until);
+    return true;
+    };
+  }
+
+void McpGameTools::readLog(McpServer::Call& c) {
+  const size_t lines = size_t(std::clamp(c.num("lines", 50), 1.0, 1000.0));
+  std::string  out;
+  for(auto& l:McpServer::logTail(lines, c.str("filter"))) {
+    out += gameText(l);
+    out += '\n';
+    }
+  c.text(out.empty() ? std::string("(empty)") : out);
+  }

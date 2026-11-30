@@ -16,6 +16,8 @@
 #endif
 
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 
 #include "utils/installdetect.h"
 #include "utils/fileutil.h"
@@ -114,6 +116,13 @@ CommandLine::CommandLine(int argc, const char** argv) {
       }
     else if(arg=="-window") {
       isWindow = true;
+      }
+    else if(arg=="-mcp") {
+      mcp = 7790;
+      if(i+1<argc && std::isdigit(uint8_t(argv[i+1][0]))) {
+        ++i;
+        mcp = uint16_t(std::atoi(argv[i]));
+        }
       }
     else if(arg=="-nomenu") {
       noMenu = true;
