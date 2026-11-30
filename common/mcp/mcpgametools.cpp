@@ -258,7 +258,7 @@ static void writeNpcBase(JsonWriter& w, World& world, Npc& npc) {
   w.Key("name");      writeStr(w, npc.displayName());
   w.Key("instance");  writeStr(w, symbolName(world, npc.instanceSymbol()));
   w.Key("position");  writeVec(w, npc.position());
-  w.Key("rotation");  w.Int(int(std::lround(npc.rotation())));
+  w.Key("rotation");  w.Int(int(std::lround(std::remainder(npc.rotation(), 360.f))));
   w.Key("hp");        w.Int(npc.attribute(ATR_HITPOINTS));
   w.Key("hpMax");     w.Int(npc.attribute(ATR_HITPOINTSMAX));
   w.Key("level");     w.Int(npc.level());
@@ -351,7 +351,7 @@ void McpGameTools::setupTools() {
   add("turn",
       "Turns the player: by a relative angle, to an absolute angle, towards an NPC, or towards a position.",
       R"({"type":"object","properties":{)"
-      R"("degrees":{"type":"number","description":"Relative turn, positive turns right"},)"
+      R"("degrees":{"type":"number","description":"Relative turn, positive turns left, counter-clockwise seen from above"},)"
       R"("angle":{"type":"number","description":"Absolute rotation as reported by get_player"},)"
       R"("npc":{"type":"integer","description":"NPC id from list_npcs"},)"
       R"("x":{"type":"number"},"z":{"type":"number"}}})",
@@ -458,8 +458,9 @@ void McpGameTools::getPlayer(McpServer::Call& c) {
     }
   w.Key("gold"); w.Uint64(pl->inventory().goldCount());
   w.Key("world"); writeStr(w, world->name());
-  if(auto fp = pl->currentWayPoint()) {
-    w.Key("waypoint"); writeStr(w, fp->name);
+  if(auto wp = world->findWayPoint(pl->position())) {
+    w.Key("nearestWaypoint"); writeStr(w, wp->name);
+    w.Key("nearestWaypointDistance"); w.Int(int(std::lround((wp->position()-pl->position()).length())));
     }
   if(auto mob = pl->interactive()) {
     w.Key("interactive"); writeStr(w, mob->displayName());
@@ -806,7 +807,9 @@ void McpGameTools::turn(McpServer::Call& c) {
   else {
     return c.error("give 'degrees', 'angle', 'npc', or 'x' and 'z'");
     }
-  c.text(string_frm("rotation: ", int(std::lround(pl->rotation()))));
+  const float r = std::remainder(pl->rotation(), 360.f);
+  pl->setDirection(r);
+  c.text(string_frm("rotation: ", int(std::lround(r))));
   }
 
 void McpGameTools::newGame(McpServer::Call& c) {
