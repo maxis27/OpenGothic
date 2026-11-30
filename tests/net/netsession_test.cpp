@@ -218,7 +218,17 @@ void testInventoryChecks(Player& host, Player& diego, Player& milten, NetSession
         hostItm[1].instance==900, "the host gets the loot at once, a drop once it is checked");
   check(miltenItm.size()==1 && miltenItm[0].instance==900, "the others get the drop that passed, not the loot");
   check(hostMobs.size()==1 && hostMobs[0].count==1, "a put of more than the character has is refused");
-  check(refused.size()==2 && refused[0].item.instance==901 && refused[1].item.count==2, "the refused ones are reported");
+  check(refused.size()==2 && refused[0].item.instance==901 && refused[0].world==NetProtocol::NoWorld &&
+        refused[1].item.count==2 && refused[1].world==put.world && refused[1].mob==51, "the refused ones are reported");
+  // the player's container gets back what the host's has
+  host.session->sendMobTo(diegoId, {put.world, 51, 1, 0, NetProtocol::MobTrigger::None, 0, {{900, 1}}});
+  std::vector<NetSession::MobState> diegoMobs;
+  ok = runUntil(all, [&]{
+    for(auto& m:diego.session->takeMobChanges()) diegoMobs.push_back(m);
+    return !diegoMobs.empty();
+    });
+  check(ok && diegoMobs.size()==1 && diegoMobs[0].items==std::vector<NetSession::ItemCount>{{900, 1}} &&
+        milten.session->takeMobChanges().empty(), "a refused put's container is sent back to its player only");
   host.session->answerLoot(diegoId, {30, 902, 3, 1});
   std::vector<NetSession::LootTaken> lootAns;
   ok = runUntil(all, [&]{

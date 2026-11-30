@@ -534,6 +534,19 @@ void sendMobUse(NetSession& session, World& world) {
 void checkInventories(NetSession& session, World& world) {
   session.setHandItems(handItems(world));
   for(auto& r:session.checkInventories()) {
+    if(r.world!=NetProtocol::NoWorld && r.world==world.netSync().world) {
+      // a refused Put: the player's container has the items, give it back what the host's has
+      if(auto mob = world.mobsiById(r.mob); mob!=nullptr && mob->isContainer()) {
+        const World::NetMob now = mobNow(*mob);
+        NetSession::MobState m;
+        m.world = r.world;
+        m.mob   = r.mob;
+        m.state = now.state;
+        m.flags = now.flags;
+        m.items = now.items;
+        session.sendMobTo(r.playerId, m);
+        }
+      }
     auto  name = session.playerList().find(r.playerId);
     auto* sym  = world.script().findSymbol(r.item.instance);
     Log::i("multiplayer: ", name!=session.playerList().end() ? name->second : std::string("?"), " has ", r.item.count,

@@ -453,7 +453,7 @@ void NetSession::checkPending(PlayerId pid, std::vector<Refused>& refused) {
       }
     if(auto e = std::get_if<PlayerMob>(&p.msg)) {
       if(!spendItems(pid, e->instance, e->count)) {
-        refused.push_back({pid, {e->instance, e->count}});
+        refused.push_back({pid, {e->instance, e->count}, e->world, e->mob});
         continue;
         }
       if(mobEvents.size()<MaxPending)
@@ -499,6 +499,13 @@ void NetSession::checkPending(PlayerId pid, std::vector<Refused>& refused) {
       }
     acceptInventory(pid, std::move(inv), p.peer);
     }
+  }
+
+void NetSession::sendMobTo(PlayerId pid, const MobState& m) {
+  if(!server || st!=State::Online || playerWorld(pid)!=m.world)
+    return;
+  if(auto peer = peerOf(pid); peer!=NetTransport::InvalidPeer)
+    send(peer, m);
   }
 
 auto NetSession::takeInventoryFixes() -> std::vector<InventoryFix> {
