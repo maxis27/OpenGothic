@@ -495,6 +495,8 @@ void GameScript::netGiveXp(int32_t xp) {
   if(pid==0)
     pid = killer->netOwner();
   Npc* to = w.netPlayer(pid);
+  if(to==nullptr && pid!=0)
+    return; // the summon of a player who has left (MP-34): nobody's kill
   if(to==nullptr || to==w.player()) {
     vm.call_function<void>(netGiveXpFn, xp);
     return;
