@@ -754,7 +754,7 @@ uint32_t World::netPlayerId(const Npc& npc) const {
   return 0;
   }
 
-Npc* World::netPlayer(uint32_t playerId) const {
+Npc* World::playerCharacter(uint32_t playerId) const {
   auto session = Gothic::inst().netSession();
   if(session==nullptr || playerId==0)
     return nullptr;
@@ -888,7 +888,7 @@ Item* World::addNetItem(size_t itemInstance, const Tempest::Matrix4x4& pos, size
 
 Item* World::netTakeItem(Item& item) {
   const NetEntityId id = netEntities().id(item);
-  if(!id || netTakes.count(id.value)>0)
+  if(!id || heldItems.count(id.value)>0)
     return nullptr; // not an item of the host's world
   NetProtocol::PlayerItem e;
   e.move     = NetProtocol::ItemMove::Take;
@@ -904,21 +904,21 @@ Item* World::netTakeItem(Item& item) {
   ptr->clearView(); // out of sight while held aside
   addNetItemEvent(e);
   Item* ret = ptr.get();
-  netTakes[id.value] = std::move(ptr);
+  heldItems[id.value] = std::move(ptr);
   return ret;
   }
 
-auto World::takeNetTake(uint32_t itemId) -> std::unique_ptr<Item> {
-  auto it = netTakes.find(itemId);
-  if(it==netTakes.end())
+auto World::takeHeldItem(uint32_t itemId) -> std::unique_ptr<Item> {
+  auto it = heldItems.find(itemId);
+  if(it==heldItems.end())
     return nullptr;
   auto ret = std::move(it->second);
-  netTakes.erase(it);
+  heldItems.erase(it);
   return ret;
   }
 
-void World::clearNetTakes() {
-  netTakes.clear();
+void World::clearHeldItems() {
+  heldItems.clear();
   }
 
 void World::addNetItemEvent(const NetProtocol::PlayerItem& e) {

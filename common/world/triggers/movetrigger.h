@@ -23,7 +23,7 @@ class MoveTrigger : public AbstractTrigger {
     // Multiplayer (MP-32): what the mover is doing, as MoverState has it (world and mover left out); and the host's
     // state taken over by a client, live: as it happens in the host's world (with the sound of it), not caught up with
     void netState(NetProtocol::MoverState& s) const;
-    void netSetState(const NetProtocol::MoverState& s, bool live);
+    void setNetState(const NetProtocol::MoverState& s, bool live);
 
   private:
     enum State : int32_t {

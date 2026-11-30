@@ -529,7 +529,7 @@ bool Interactive::isInUse() const {
   return false;
   }
 
-void Interactive::netSetState(int32_t st) {
+void Interactive::setNetState(int32_t st) {
   st = std::clamp(st, -1, stateNum);
   netDriven = true;
   if(st==state)

@@ -236,7 +236,7 @@ void receiveGroundItems(NetSession& session, World& world) {
 
   for(auto& [eid,e]:list) {
     const NetEntityId id{eid};
-    if(e.kind!=NetProtocol::EntityKind::Item || ids.item(id)!=nullptr || world.isNetTake(eid))
+    if(e.kind!=NetProtocol::EntityKind::Item || ids.item(id)!=nullptr || world.isHeldItem(eid))
       continue;
     if(!isItemInstance(world, e.instance)) {
       Log::e("multiplayer: unknown item instance ", e.instance, " of entity ", eid);
@@ -372,7 +372,7 @@ void receivePlayerMobs(NetSession& session, World& world) {
       case M::State:
         if(!ok || mob->isInUse())
           break; // somebody of this world is using it: this world's use goes on, the player's world follows it later
-        mob->netSetState(e.state);
+        mob->setNetState(e.state);
         if(e.flags & NetProtocol::MobState::Cracked)
           mob->setAsCracked(true);
         if(e.trigger!=NetProtocol::MobTrigger::None)
@@ -410,7 +410,7 @@ bool applyMob(World& world, const NetSession::MobState& m) {
   if(mob==world.player()->interactive())
     return false;
   if(mob->stateId()!=m.state)
-    mob->netSetState(m.state);
+    mob->setNetState(m.state);
   if(m.flags & NetProtocol::MobState::Cracked)
     mob->setAsCracked(true);
   if(mob->isContainer() && mobItems(*mob)!=m.items) {
@@ -578,11 +578,11 @@ void receiveMovers(NetSession& session, World& world) {
     session.takeMoverChanges(); // in there already
     for(auto& [id,m]:session.movers(world.netSync().world))
       if(auto mv = world.moverById(id))
-        mv->netSetState(m, false);
+        mv->setNetState(m, false);
     }
   for(auto& m:session.takeMoverChanges())
     if(auto mv = world.moverById(m.mover))
-      mv->netSetState(m, true);
+      mv->setNetState(m, true);
   }
 
 // client: has the npcs the host has spawned, and no others (World::addNpc refuses on a client)
@@ -905,7 +905,7 @@ void sendItems(NetSession& session, World& world) {
     msg.entityId = id.value;
     if(!id || !session.sendItem(msg)) {
       if(e.move==NetProtocol::ItemMove::Take)
-        world.takeNetTake(e.item); // nobody to ask for it: it's lost like the item a dead host would drop
+        world.takeHeldItem(e.item); // nobody to ask for it: it's lost like the item a dead host would drop
       }
     }
   }
@@ -976,7 +976,7 @@ void receiveItems(NetSession& session, World& world) {
 void receiveAnswers(NetSession& session, World& world) {
   auto& pl = *world.player();
   for(auto& a:session.takeAnswers()) {
-    auto it = world.takeNetTake(a.item);
+    auto it = world.takeHeldItem(a.item);
     if(it==nullptr)
       continue;
     if(!a.granted) {
@@ -1155,7 +1155,7 @@ void syncPortals(NetSession& session, World& world) {
   for(auto& p:asked) {
     if(st.leaving)
       return; // on the way already
-    Npc* who = world.netPlayer(p.playerId);
+    Npc* who = world.playerCharacter(p.playerId);
     if(who==nullptr)
       continue;
     if(!isWorldFile(p.name)) {
@@ -1164,7 +1164,7 @@ void syncPortals(NetSession& session, World& world) {
       }
     std::vector<std::string_view> away;
     for(auto& [pid,name]:session.playerList()) {
-      Npc* npc = world.netPlayer(pid);
+      Npc* npc = world.playerCharacter(pid);
       if(npc==nullptr || npc->qDistTo(*who)>NetWorldSync::PortalGather*NetWorldSync::PortalGather)
         away.push_back(name);
       }
@@ -1659,7 +1659,7 @@ void NetWorldSync::tick(NetSession* session, World& world) {
     world.takeNetStatShift();
     world.takeNetItemEvents();
     world.takeNetMobEvents();
-    world.clearNetTakes();
+    world.clearHeldItems();
     return;
     }
   if(session->isHost()) {

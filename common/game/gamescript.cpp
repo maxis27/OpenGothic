@@ -494,7 +494,7 @@ void GameScript::netGiveXp(int32_t xp) {
   uint32_t pid = w.netPlayerId(*killer);
   if(pid==0)
     pid = killer->netOwner();
-  Npc* to = w.netPlayer(pid);
+  Npc* to = w.playerCharacter(pid);
   if(to==nullptr || to==w.player()) {
     vm.call_function<void>(netGiveXpFn, xp);
     return;
