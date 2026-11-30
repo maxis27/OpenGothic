@@ -126,6 +126,8 @@ class World final {
 
     // Characters of the other players of a multiplayer session; player() stays the local one.
     // Kept in sync with the session by NetWorldSync.
+    // Naming: remote... are only the other players' characters; net... is whatever concerns the network session, such
+    // as the session's player ids (netPlayer, netPlayerId, Npc::netOwner) or the queues NetWorldSync sends and takes.
     struct RemotePlayer final {
       uint32_t        playerId = 0;
       Npc*            npc      = nullptr;
@@ -151,7 +153,8 @@ class World final {
     bool                 isRemotePlayer(const Npc& npc) const;
     // Multiplayer: the session's id of the player whose character npc is (player() or another player's), 0 for npcs.
     uint32_t             netPlayerId(const Npc& npc) const;
-    // Multiplayer: the character of player playerId in this world, nullptr when it has none.
+    // Multiplayer: the character of player playerId in this world: player() or another player's (remotePlayer);
+    // nullptr when it has none.
     Npc*                 netPlayer(uint32_t playerId) const;
     // The player character nearest to npc: player() or, in multiplayer, another player's character (MP-21).
     // With preferUp a player who is down is taken only when every player is down. nullptr: no player.
