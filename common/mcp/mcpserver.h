@@ -5,6 +5,10 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #endif
+// rapidjson's GenericStringRef::operator= assigns a const member; GCC 15 rejects it even unused
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__>=15
+#pragma GCC diagnostic ignored "-Wtemplate-body"
+#endif
 #include <rapidjson/document.h>
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
