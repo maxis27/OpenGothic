@@ -7,10 +7,10 @@ env:
 
 on:
   push:
-    branches: [master]
+    branches: [master, mcp]
     tags: ['*']
   pull_request:
-    branches: [master]
+    branches: [master, mcp]
   workflow_dispatch:
 
 permissions:
