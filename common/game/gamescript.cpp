@@ -1203,11 +1203,14 @@ int GameScript::invokeState(Npc* npc, Npc* oth, Npc* vic, ScriptFn fn) {
   ScopeVar other (*vm.global_other(),  oth != nullptr ? oth->handlePtr() : nullptr);
   ScopeVar victim(*vm.global_victim(), vic != nullptr ? vic->handlePtr() : nullptr);
   // a creature another player has summoned follows that player's character, not the host's hero: its states and
-  // perceptions (ZS_MM_Rtn_Summoned, ZS_MM_Attack) see that character as hero (MP-34)
+  // perceptions (ZS_MM_Rtn_Summoned, ZS_MM_Attack) see that character as hero. Once that player is gone it follows
+  // nobody (it is its own hero): it stays, fights what comes and vanishes when its summon time is up (MP-34)
   std::optional<ScopeVar<zenkit::INpc>> hero;
   if(npc!=nullptr && npc->netOwner()!=0) {
     Npc* summoner = world().netPlayer(npc->netOwner());
-    if(summoner!=nullptr && summoner!=world().player())
+    if(summoner==nullptr)
+      hero.emplace(*vm.global_hero(), npc->handlePtr());
+    else if(summoner!=world().player())
       hero.emplace(*vm.global_hero(), summoner->handlePtr());
     }
 

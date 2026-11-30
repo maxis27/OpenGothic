@@ -39,8 +39,8 @@ class World;
 //    moment; only the host's deal damage. An npc holding a spell holds the same rune in the clients' worlds (MP-34);
 //  - a client's scripts summon no creatures of their own: what the hero's spell calls up (Wld_SpawnNpcRange) is spawned
 //    by the host next to its copy of the hero, as that player's (Npc::netOwner). A summon follows the character of the
-//    player who summoned it, not the host's hero (hero is that character in its scripts), and the experience for its
-//    kills is that player's (MP-34);
+//    player who summoned it, not the host's hero (hero is that character in its scripts; once the player is gone it
+//    follows nobody), and the experience for its kills is that player's (MP-34);
 //  - the items on the ground are the host's too (MP-22): the clients have only the ones it spawns, none of their own
 //    (World::addItem). A player picking one up asks the host, which grants it to the first one only and despawns it
 //    for everyone; until then the item is held aside. What a player drops (a weapon falling from its hand too) is
