@@ -1023,6 +1023,12 @@ void McpGameTools::mouseMove(McpServer::Call& c) {
   struct State { double dx, dy; int sentX = 0, sentY = 0; };
   auto st = std::make_shared<State>(State{dx, dy});
   c.pending = [this, st, ms](McpServer::Call& c) {
+    // the same conditions under which MainWindow::tickMouse drops mouse movement
+    auto camera = Gothic::inst().camera();
+    if(owner.dialogs.hasContent() || Gothic::inst().isPause() || camera==nullptr || camera->isCutscene()) {
+      c.error("the game ignores the mouse right now (menu, dialog, chapter screen or cutscene)");
+      return true;
+      }
     const uint64_t t    = Application::tickCount()-c.startTime;
     const double   k    = ms==0 ? 1.0 : std::min(1.0, double(t)/double(ms));
     const int      wantX = int(std::lround(st->dx*k));
