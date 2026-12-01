@@ -1693,6 +1693,8 @@ void McpGameTools::lootNpc(McpServer::Call& c) {
   const float d = (npc->position()-pl->position()).length();
   if(d>300.f)
     return c.error(string_frm("the NPC is ", int(d), " cm away; walk_to it first (within 300 cm)"));
+  if(!pl->canSeeNpc(*npc, true))
+    return c.error("the NPC is behind a wall or other obstacle");
 
   // like the ransack screen: everything the NPC doesn't wear
   const auto inst = c.str("instance");
