@@ -271,9 +271,13 @@ static bool canSeePoint(const Npc& pl, const Vec3& p, float stopShort) {
     return false;
   if((p-pl.position()).length()>SightRange)
     return false;
-  Vec3 sp = p;
+  // project without the perspective divide first: a point behind the camera has w<=0,
+  // and dividing by it would flip x, y and z and put the point back on screen
+  Vec4 sp(p.x, p.y, p.z, 1.f);
   camera->viewProj().project(sp);
-  if(std::abs(sp.x)>1.f || std::abs(sp.y)>1.f || sp.z<0.f)
+  if(sp.w<=0.f)
+    return false;
+  if(std::abs(sp.x/sp.w)>1.f || std::abs(sp.y/sp.w)>1.f || sp.z<0.f)
     return false;
   // stop short of the target: its own collision mesh (chest, door) would block the ray
   const Vec3  eye = pl.mapHeadBone();
@@ -1373,7 +1377,7 @@ auto McpGameTools::targetWaypoint(McpServer::Call& c, std::string& err) -> const
     return world->findWayPoint(mob->position());
     }
   if(c.arg("x")!=nullptr && c.arg("z")!=nullptr)
-    needMap("coordinates");
+    needMap("a target given by coordinates");
   if(c.arg("x")!=nullptr && c.arg("y")!=nullptr && c.arg("z")!=nullptr)
     return world->findWayPoint(Vec3(float(c.num("x", 0)), float(c.num("y", 0)), float(c.num("z", 0))));
   if(c.arg("x")!=nullptr && c.arg("z")!=nullptr) {
