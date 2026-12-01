@@ -434,7 +434,7 @@ void McpGameTools::setupTools() {
   // inspect: game rules are kept, but with full knowledge (NPCs through walls, coordinates, waypoints, game state);
   // all: what the game itself offers beyond normal play (console, Marvin mode)
   static const char* inputTools[] = {
-    "screenshot", "press_keys", "mouse_move", "pause", "wait", "lower_tools",
+    "screenshot", "press_keys", "mouse_move", "pause", "wait",
     };
   static const char* allTools[] = {
     "console",
