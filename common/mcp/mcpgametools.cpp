@@ -310,6 +310,9 @@ void McpGameTools::onStartLoading() {
   }
 
 void McpGameTools::tick() {
+  // Marvin mode (typed in the menu, or on by default in debug builds) gives cheat keys such as F8
+  if(server.tier()!=McpServer::Tier::Cheat && Gothic::inst().isMarvinEnabled())
+    Gothic::inst().setMarvinEnabled(false);
   server.poll();
   updatePause();
   }
@@ -337,13 +340,14 @@ void McpGameTools::pause(McpServer::Call& c) {
 
 void McpGameTools::setupTools() {
   using Tier = McpServer::Tier;
-  // input: only what a human player has - the screen and the keyboard/mouse (plus pause and call counts);
-  // fair: game state readouts and player actions done for the client; cheat: beyond a player's means
+  // input: only what a human player has - the screen, keyboard and mouse (plus pause and call counts);
+  // fair: game rules are kept, but with full knowledge (radar, map, coordinates) and player actions done for the client;
+  // cheat: beyond a player's means (console, Marvin mode) and engine internals (read_log)
   static const char* inputTools[] = {
-    "game_status", "screenshot", "press_keys", "turn", "pause", "wait", "call_stats",
+    "game_status", "screenshot", "press_keys", "mouse_move", "pause", "wait", "call_stats",
     };
   static const char* cheatTools[] = {
-    "console",
+    "console", "read_log",
     };
   auto tierOf = [](std::string_view name) {
     for(auto i:inputTools)
@@ -411,6 +415,15 @@ void McpGameTools::setupTools() {
       R"("keys":{"type":"array","items":{"type":"string"}},)"
       R"("hold_ms":{"type":"integer","description":"How long to hold, default 100, max 30000"}},"required":["keys"]})",
       &McpGameTools::pressKeys);
+  add("mouse_move",
+      "Moves the mouse like a player does, through the game's own mouse handling: dx turns the player and camera "
+      "(positive turns right), dy tilts the camera. Units are mouse counts, so the angle depends on the game's mouse "
+      "sensitivity; turning is limited to 720 degrees per second. Needs mouse control enabled in the game settings.",
+      R"({"type":"object","properties":{)"
+      R"("dx":{"type":"number","description":"Horizontal movement, e.g. 100"},)"
+      R"("dy":{"type":"number","description":"Vertical movement, default 0"},)"
+      R"("ms":{"type":"integer","description":"Spread the movement over this time, default 200, max 5000"}}})",
+      &McpGameTools::mouseMove);
   add("turn",
       "Turns the player: by a relative angle, to an absolute angle, towards an NPC, or towards a position.",
       R"({"type":"object","properties":{)"
@@ -995,6 +1008,33 @@ void McpGameTools::turn(McpServer::Call& c) {
   const float r = std::remainder(pl->rotation(), 360.f);
   pl->setDirection(r);
   c.text(string_frm("rotation: ", int(std::lround(r))));
+  }
+
+void McpGameTools::mouseMove(McpServer::Call& c) {
+  if(Gothic::inst().settingsGetI("GAME","enableMouse")==0)
+    return c.error("mouse control is off in the game settings (GAME.enableMouse)");
+  const double dx = c.num("dx", 0);
+  const double dy = c.num("dy", 0);
+  if(dx==0 && dy==0)
+    return c.error("give 'dx' and/or 'dy'");
+  const uint64_t ms = uint64_t(std::clamp(c.num("ms", 200), 0.0, 5000.0));
+
+  // fed into MainWindow::dMouse a share per frame, as mouse events would be; tickMouse applies it
+  struct State { double dx, dy; int sentX = 0, sentY = 0; };
+  auto st = std::make_shared<State>(State{dx, dy});
+  c.pending = [this, st, ms](McpServer::Call& c) {
+    const uint64_t t    = Application::tickCount()-c.startTime;
+    const double   k    = ms==0 ? 1.0 : std::min(1.0, double(t)/double(ms));
+    const int      wantX = int(std::lround(st->dx*k));
+    const int      wantY = int(std::lround(st->dy*k));
+    owner.dMouse += Point(wantX-st->sentX, wantY-st->sentY);
+    st->sentX = wantX;
+    st->sentY = wantY;
+    if(k<1.0)
+      return false;
+    c.text(string_frm("moved ", st->sentX, ", ", st->sentY));
+    return true;
+    };
   }
 
 void McpGameTools::newGame(McpServer::Call& c) {
