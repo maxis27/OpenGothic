@@ -50,7 +50,6 @@ class McpGameTools final {
     void pause       (McpServer::Call& c);
     void wait        (McpServer::Call& c);
     void mouseMove   (McpServer::Call& c);
-    void lowerTools  (McpServer::Call& c);
     void findWaypoints(McpServer::Call& c);
     void pathTo      (McpServer::Call& c);
     void walkTo      (McpServer::Call& c);

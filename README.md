@@ -206,7 +206,7 @@ claude mcp add --transport http opengothic http://127.0.0.1:7790/mcp
 ```
 Tools, by the `-mcp-tools` set that offers them (each set adds to the one before: `input` < `assist` < `inspect` < `all`):
 - `input` (only what a human player has: the screen, keyboard and mouse): `screenshot`, `press_keys`, `mouse_move`, `pause`, `wait`. `pause` is not something a player has; it makes up for the agent's seconds-long reaction time and gives no knowledge of the world;
-- `assist` (player actions done for the agent, knowing only what the player can see): `lower_tools`, `game_status`, `get_player`, `list_npcs`, `get_inventory`, `list_items`, `list_mobs`, `turn`, `walk_to`, `take_item`, `use_item`, `loot_npc`, `use_mob`, `take_from_mob`, `dialog`, `new_game`, `load_game`, `save_game`, `find_waypoints`, `path_to`. In this set:
+- `assist` (player actions done for the agent, knowing only what the player can see): `game_status`, `get_player`, `list_npcs`, `get_inventory`, `list_items`, `list_mobs`, `turn`, `walk_to`, `take_item`, `use_item`, `loot_npc`, `use_mob`, `take_from_mob`, `dialog`, `new_game`, `load_game`, `save_game`, `find_waypoints`, `path_to`. In this set:
   - lists and targets are limited to what the player can see: within 40 m, on screen, and no wall in between; objects come with a `bearing` (degrees to the left, as `turn`) instead of coordinates;
   - other NPCs show no internal name, level, guild, exact health or AI state, only the health bar (in percent) of the focused NPC; chests show no owner or lock; only the player's inventory is shown;
   - `game_status` reports the day and time only while the log screen (key Log) is open, and only messages still displayed;
@@ -214,4 +214,4 @@ Tools, by the `-mcp-tools` set that offers them (each set adds to the one before
 - `inspect` (game rules are kept, but with full knowledge: NPCs and items through walls, coordinates, the waypoint map, full game state): the `assist` tools without the limits above;
 - `all` (adds only what the game itself offers beyond normal play): `console`. Below `all`, Marvin mode (the MARVIN cheat code, on by default in debug builds) is kept off.
 
-Tools outside the chosen set are not listed and calls to them fail. `lower_tools` (from `assist` up) lowers the set for the rest of the run (never raises it), e.g. from `all` to `inspect` after setting up a test with the console. Every finished call is appended to `mcp-calls.jsonl` in the working directory (time, tool, arguments, duration, error flag, result text cut to 2000 characters); test reports count the tools used from it.
+Tools outside the chosen set are not listed and calls to them fail. Every finished call is appended to `mcp-calls.jsonl` in the working directory (time, tool, arguments, duration, error flag, result text cut to 2000 characters); test reports count the tools used from it.
