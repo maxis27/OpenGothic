@@ -51,7 +51,7 @@ class McpGameTools final {
     void wait        (McpServer::Call& c);
     void readLog     (McpServer::Call& c);
     void mouseMove   (McpServer::Call& c);
-    void callStats   (McpServer::Call& c);
+    void lowerTools  (McpServer::Call& c);
     void findWaypoints(McpServer::Call& c);
     void pathTo      (McpServer::Call& c);
     void walkTo      (McpServer::Call& c);
@@ -71,6 +71,12 @@ class McpGameTools final {
     Item* itemArg(McpServer::Call& c);
     Interactive* mobArg(McpServer::Call& c);
     auto targetWaypoint(McpServer::Call& c, std::string& err) -> const WayPoint*;
+
+    // tool sets below inspect know only what the player can see
+    bool sightOnly() const { return server.tier()<McpServer::Tier::Inspect; }
+    // waypoint names, coordinates and routes: a map of the area in the inventory, or a set from inspect up
+    bool knowsMap() const;
+    void needMap(std::string_view what) const;
 
     void onMarvinPrint(std::string_view s);
     void onPrint      (std::string_view s);
