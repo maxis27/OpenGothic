@@ -106,6 +106,10 @@ void MenuRoot::closeAll() {
 bool MenuRoot::isActive() const {
   return current!=nullptr;
   }
+bool MenuRoot::showsGameTime() const {
+  return current!=nullptr && current->showsGameTime();
+  }
+
 
 void MenuRoot::setPlayer(const Npc &pl) {
   if(current!=nullptr)

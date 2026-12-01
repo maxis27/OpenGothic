@@ -464,7 +464,7 @@ void McpGameTools::setupTools() {
   add("game_status",
       "Game state: menu/loading/video/in_game, open UI (main menu, dialog with its choices, inventory, document), "
       "world name, game time, FPS and recent on-screen messages. With the tool set assist it reports only what is "
-      "on screen now: no world name or game time (the log screen shows the time) and only messages still displayed.",
+      "on screen now: the day and time only while the log screen is open, and only messages still displayed.",
       noArgs, &McpGameTools::gameStatus);
   add("get_player",
       "Player character: position, rotation, attributes, experience, weapon mode, body state, focused object.",
@@ -666,12 +666,14 @@ void McpGameTools::gameStatus(McpServer::Call& c) {
   w.Key("window");
   w.StartArray(); w.Int(owner.w()); w.Int(owner.h()); w.EndArray();
 
-  // below inspect: only what is on screen now - no clock (it shows in the log screen), no world file name,
-  // and only messages still displayed
+  // below inspect: only what the player knows now - the world they are in, the day and time only while
+  // the log screen shows them, and only messages still displayed
   const bool screenOnly = server.tier()<McpServer::Tier::Inspect;
-  if(auto world = g.world(); world!=nullptr && !screenOnly) {
-    const auto t = world->time();
+  if(auto world = g.world()) {
     w.Key("world"); writeStr(w, world->name());
+    }
+  if(auto world = g.world(); world!=nullptr && (!screenOnly || owner.rootMenu.showsGameTime())) {
+    const auto t = world->time();
     w.Key("day");   w.Int64(t.day());
     w.Key("time");  writeStr(w, string_frm(int(t.hour()), ":", (t.minute()<10 ? "0" : ""), int(t.minute())));
     }
