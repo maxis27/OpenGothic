@@ -431,7 +431,7 @@ void McpGameTools::setupTools() {
   // input: only what a human player has - the screen, keyboard and mouse (plus pause and call counts);
   // assist: player actions done for the client, knowing only what the player can see (the rest of the tools);
   // inspect: game rules are kept, but with full knowledge (NPCs through walls, coordinates, waypoints, game state);
-  // all: beyond a player's means (console, Marvin mode) and engine internals (read_log)
+  // all: what the game itself offers beyond normal play (console, Marvin mode)
   static const char* inputTools[] = {
     "screenshot", "press_keys", "mouse_move", "pause", "wait", "lower_tools",
     };
@@ -439,7 +439,7 @@ void McpGameTools::setupTools() {
     "game_status",
     };
   static const char* allTools[] = {
-    "console", "read_log",
+    "console",
     };
   auto tierOf = [](std::string_view name) {
     for(auto i:inputTools)
@@ -630,12 +630,6 @@ void McpGameTools::setupTools() {
       "to drink or eat. Returns an error when the item had no effect.",
       R"({"type":"object","properties":{"instance":{"type":"string","description":"e.g. ItPo_Health_01"}},"required":["instance"]})",
       &McpGameTools::useItem);
-  add("read_log",
-      "Last lines of the game log (log.txt).",
-      R"({"type":"object","properties":{)"
-      R"("lines":{"type":"integer","description":"Default 50, max 1000"},)"
-      R"("filter":{"type":"string","description":"Only lines containing this text"}}})",
-      &McpGameTools::readLog);
   add("lower_tools",
       "Lowers the tool set for the rest of the game run, e.g. from all to inspect after setting up a test with the "
       "console; it can't be raised again. Sets: input < assist < inspect < all. List the tools again afterwards.",
@@ -1237,16 +1231,6 @@ void McpGameTools::wait(McpServer::Call& c) {
       c.text("timed out waiting for " + until);
     return true;
     };
-  }
-
-void McpGameTools::readLog(McpServer::Call& c) {
-  const size_t lines = size_t(std::clamp(c.num("lines", 50), 1.0, 1000.0));
-  std::string  out;
-  for(auto& l:McpServer::logTail(lines, c.str("filter"))) {
-    out += gameText(l);
-    out += '\n';
-    }
-  c.text(out.empty() ? std::string("(empty)") : out);
   }
 
 void McpGameTools::lowerTools(McpServer::Call& c) {

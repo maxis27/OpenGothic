@@ -35,10 +35,6 @@ using namespace Tempest;
 
 static constexpr size_t MaxHeaderSize = 64*1024;
 static constexpr size_t MaxBodySize   = 4*1024*1024;
-static constexpr size_t MaxLogLines   = 2000;
-
-static std::mutex              logSync;
-static std::deque<std::string> logLines;
 
 static std::string toJson(const rapidjson::Value& v) {
   rapidjson::StringBuffer                    buf;
@@ -346,25 +342,6 @@ void McpServer::finishCall(const Call& c, uint64_t now) {
   const auto line = toJson(d) + "\n";
   std::fwrite(line.data(), 1, line.size(), callLog);
   std::fflush(callLog);
-  }
-
-void McpServer::pushLog(std::string_view line) {
-  std::lock_guard<std::mutex> guard(logSync);
-  logLines.emplace_back(line);
-  if(logLines.size()>MaxLogLines)
-    logLines.pop_front();
-  }
-
-auto McpServer::logTail(size_t count, std::string_view filter) -> std::vector<std::string> {
-  std::lock_guard<std::mutex> guard(logSync);
-  std::vector<std::string> ret;
-  for(auto i=logLines.rbegin(); i!=logLines.rend() && ret.size()<count; ++i) {
-    if(!filter.empty() && i->find(filter)==std::string::npos)
-      continue;
-    ret.push_back(*i);
-    }
-  std::reverse(ret.begin(), ret.end());
-  return ret;
   }
 
 void McpServer::threadFunc() {

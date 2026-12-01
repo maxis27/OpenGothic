@@ -49,7 +49,6 @@ class McpGameTools final {
     void saveGame    (McpServer::Call& c);
     void pause       (McpServer::Call& c);
     void wait        (McpServer::Call& c);
-    void readLog     (McpServer::Call& c);
     void mouseMove   (McpServer::Call& c);
     void lowerTools  (McpServer::Call& c);
     void findWaypoints(McpServer::Call& c);

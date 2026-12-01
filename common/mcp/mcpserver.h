@@ -73,7 +73,7 @@ class McpServer final {
     // Input   - what a human player has: the screen, keyboard and mouse;
     // Assist  - player actions done for the client (walk, take, talk), knowing only what the player can see;
     // Inspect - game rules kept, but with full knowledge (NPCs through walls, coordinates, waypoint map, game state);
-    // All     - adds what is beyond a player's means (console, Marvin mode) and engine internals (read_log).
+    // All     - adds what the game itself offers beyond normal play: the console and Marvin mode.
     enum class Tier : uint8_t {
       Input,
       Assist,
@@ -108,8 +108,6 @@ class McpServer final {
 
     static auto tierName(Tier t) -> const char*;
 
-    static void pushLog(std::string_view line);
-    static auto logTail(size_t count, std::string_view filter) -> std::vector<std::string>;
 
   private:
     struct Request {

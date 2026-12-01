@@ -211,6 +211,6 @@ Tools, by the `-mcp-tools` set that offers them (each set adds to the one before
   - other NPCs show no internal name, level, guild, exact health or AI state, only the health bar (in percent) of the focused NPC; chests show no owner or lock; only the player's inventory is shown;
   - waypoint names, coordinates, `find_waypoints` and `path_to` need a map (`ItWr_Map_*`) in the inventory, as the game's map screen does;
 - `inspect` (game rules are kept, but with full knowledge: NPCs and items through walls, coordinates, the waypoint map, game state as text): `game_status`, and the `assist` tools without the limits above;
-- `all` (adds what breaks the rules or shows engine internals): `console`, `read_log`. Below `all`, Marvin mode (the MARVIN cheat code, on by default in debug builds) is kept off.
+- `all` (adds only what the game itself offers beyond normal play): `console`. Below `all`, Marvin mode (the MARVIN cheat code, on by default in debug builds) is kept off.
 
 Tools outside the chosen set are not listed and calls to them fail. `lower_tools` lowers the set for the rest of the run (never raises it), e.g. from `all` to `inspect` after setting up a test with the console. Every finished call is appended to `mcp-calls.jsonl` in the working directory (time, tool, arguments, duration, error flag, result text cut to 2000 characters); test reports count the tools used from it.
