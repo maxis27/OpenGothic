@@ -4712,6 +4712,9 @@ bool Npc::canSeeItem(const Item& it, bool freeLos) const {
       return false;
     }
 
+  // stop the ray a little short of the item: a flat item (map, letter) lying on the floor
+  // has its box on the floor surface, and the floor under it would block the ray
+  static const float stopShort = 10.f;
   if(auto bbox = it.bBox()) {
     // npc eyesight height
     auto  at     = it.midPosition();
@@ -4719,13 +4722,16 @@ bool Npc::canSeeItem(const Item& it, bool freeLos) const {
     auto  dir    = (at - cen)/tMax;
     float tHit   = DynamicWorld::rayBox(cen, dir, tMax, it.transform(), bbox[0], bbox[1]);
 
-    const auto r = owner.physic()->ray(cen, cen+dir*tHit);
+    const auto r = owner.physic()->ray(cen, cen+dir*std::max(0.f, tHit-stopShort));
     if(r.hasCol)
       return false;
     } else {
-    const auto r = owner.physic()->ray(cen, itMid);
-    if(r.hasCol)
-      return false;
+    const float len = dir.length();
+    if(len>stopShort) {
+      const auto r = owner.physic()->ray(cen, cen+dir*((len-stopShort)/len));
+      if(r.hasCol)
+        return false;
+      }
     }
 
   return true;

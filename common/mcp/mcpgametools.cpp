@@ -571,8 +571,8 @@ void McpGameTools::setupTools() {
       &McpGameTools::pathTo);
   add("walk_to",
       "Walks the player along the waynet to a waypoint, an NPC, an item (close enough for take_item) or the "
-      "waypoint nearest to x/y/z, like NPC AI. Returns when arrived or interrupted: dialog started, player took "
-      "damage, stuck, or timeout.",
+      "waypoint nearest to x/y/z, like NPC AI. First leaves a chest, bench or bed the player is at. Returns when "
+      "arrived or interrupted: dialog started, player took damage, stuck, or timeout.",
       R"({"type":"object","properties":{)"
       R"("waypoint":{"type":"string"},"npc":{"type":"integer","description":"NPC id from list_npcs"},)"
       R"("item":{"type":"integer","description":"Item id from list_items"},)"
@@ -615,7 +615,8 @@ void McpGameTools::setupTools() {
       &McpGameTools::useMob);
   add("take_from_mob",
       "Takes items from the chest opened with use_mob: all, or one instance. Closes the chest after taking all, "
-      "keeps it open after one instance; 'close' overrides.",
+      "keeps it open after one instance; 'close' overrides. When closing, answers once the player stands next to "
+      "the chest again.",
       R"({"type":"object","properties":{"instance":{"type":"string"},"close":{"type":"boolean"}}})",
       &McpGameTools::takeFromMob);
   add("dialog",
@@ -1404,6 +1405,20 @@ void McpGameTools::pathTo(McpServer::Call& c) {
   c.text(std::string_view(buf.GetString(), buf.GetSize()));
   }
 
+// the player has left any chest, bench or bed and the stand-up animation is over
+static bool isFree(const Npc& pl) {
+  return pl.interactive()==nullptr && pl.isStanding();
+  }
+
+// game time a tool waits for the player to leave an object (chest closing, stand-up animation)
+static constexpr uint64_t LeaveTimeout = 5000;
+
+static std::string leaveError(const Npc& pl) {
+  if(pl.interactive()!=nullptr)
+    return "the player can't leave the current interaction (still at " + gameText(pl.interactive()->displayName()) + ")";
+  return "the player left the object but isn't standing yet";
+  }
+
 void McpGameTools::walkTo(McpServer::Call& c) {
   auto world = Gothic::inst().world();
   auto pl    = Gothic::inst().player();
@@ -1424,22 +1439,30 @@ void McpGameTools::walkTo(McpServer::Call& c) {
   auto        wp = npc==nullptr ? targetWaypoint(c, err) : nullptr;
   if(npc==nullptr && wp==nullptr)
     return c.error(err);
-  if(!pl->setInteraction(nullptr))
-    return c.error("the player can't leave the current interaction");
+  // still at a chest, bench or bed (also right after closing a chest, or after loading a save made there):
+  // leave it like the player does and let the stand-up animation finish before walking
+  const bool leaving = pl->interactive()!=nullptr;
+  pl->setInteraction(nullptr);
 
-  pl->clearAiQueue();
-  if(npc!=nullptr) {
-    // aiGoToNpc walks straight at the NPC; follow the waynet to the NPC's nearest waypoint first
-    if(auto near = world->findWayPoint(npc->position()))
-      pl->aiPush(AiQueue::aiGoToPoint(*near));
-    pl->aiPush(AiQueue::aiGoToNpc(npc));
-    } else {
-    pl->aiPush(AiQueue::aiGoToPoint(*wp));
-    if(item!=nullptr)
-      pl->aiPush(AiQueue::aiGotoItem(*item));
-    }
+  auto start = [world, npc, wp, item](Npc& pl) {
+    pl.clearAiQueue();
+    if(npc!=nullptr) {
+      // aiGoToNpc walks straight at the NPC; follow the waynet to the NPC's nearest waypoint first
+      if(auto near = world->findWayPoint(npc->position()))
+        pl.aiPush(AiQueue::aiGoToPoint(*near));
+      pl.aiPush(AiQueue::aiGoToNpc(npc));
+      } else {
+      pl.aiPush(AiQueue::aiGoToPoint(*wp));
+      if(item!=nullptr)
+        pl.aiPush(AiQueue::aiGotoItem(*item));
+      }
+    };
+  if(!leaving)
+    start(*pl);
 
   struct State {
+    bool     leaving  = false;
+    std::function<void(Npc&)> start;
     uint64_t timeout  = 0;
     int32_t  hp       = 0;
     Vec3     lastPos;
@@ -1453,6 +1476,8 @@ void McpGameTools::walkTo(McpServer::Call& c) {
     Key      forward;
     };
   auto st = std::make_shared<State>();
+  st->leaving  = leaving;
+  st->start    = start;
   st->timeout  = uint64_t(std::clamp(c.num("timeout_ms", 120000), 1000.0, 600000.0));
   st->hp       = pl->attribute(ATR_HITPOINTS);
   st->lastPos  = pl->position();
@@ -1475,6 +1500,19 @@ void McpGameTools::walkTo(McpServer::Call& c) {
       return true;
       }
     const uint64_t now = Application::tickCount();
+    if(st->leaving) {
+      if(!isFree(*pl)) {
+        pl->setInteraction(nullptr);
+        if(now-c.startTime<LeaveTimeout)
+          return false;
+        c.error(leaveError(*pl));
+        return true;
+        }
+      st->leaving  = false;
+      st->lastPos  = pl->position();
+      st->lastMove = now;
+      st->start(*pl);
+      }
     auto finish = [&](std::string_view why, bool stop) {
       if(st->approach)
         keyEvent(st->forward, false);
@@ -1880,11 +1918,28 @@ void McpGameTools::takeFromMob(McpServer::Call& c) {
     out += string_frm(" ", symbolName(*world, cls), " x", count, ",").c_str();
     }
   out.pop_back();
-  if(c.flag("close", inst.empty())) {
-    owner.inventory.close();
-    out += "; chest closed";
+  if(!c.flag("close", inst.empty())) {
+    c.text(out);
+    return;
     }
-  c.text(out);
+  // the game leaves the chest by itself once the window is closed (InventoryMenu::tick);
+  // answer only when the player stands next to it again, so the next call starts from a clean state
+  owner.inventory.close();
+  c.pending = [out](McpServer::Call& c) {
+    auto pl = Gothic::inst().player();
+    if(pl==nullptr) {
+      c.error("world was unloaded");
+      return true;
+      }
+    if(isFree(*pl)) {
+      c.text(out + "; chest closed");
+      return true;
+      }
+    if(Application::tickCount()-c.startTime<LeaveTimeout)
+      return false;
+    c.error(out + "; chest closed, but " + leaveError(*pl));
+    return true;
+    };
   }
 
 void McpGameTools::dialog(McpServer::Call& c) {
