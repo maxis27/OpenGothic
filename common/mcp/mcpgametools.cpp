@@ -23,6 +23,7 @@
 #include "utils/fileutil.h"
 #include "utils/string_frm.h"
 #include "mainwindow.h"
+#include "commandline.h"
 #include "gothic.h"
 
 using namespace Tempest;
@@ -281,6 +282,18 @@ McpGameTools::McpGameTools(MainWindow& owner, uint16_t port)
   Gothic::inst().onPrintScreen.bind(this, &McpGameTools::onPrintScreen);
   Gothic::inst().onStartLoading.bind(this, &McpGameTools::onStartLoading);
   setupTools();
+  const auto tools = CommandLine::inst().mcpTools();
+  if(tools=="all")
+    server.setMaxTier(McpServer::Tier::All);
+  else if(tools=="inspect")
+    server.setMaxTier(McpServer::Tier::Inspect);
+  else if(tools=="input")
+    server.setMaxTier(McpServer::Tier::Input);
+  else {
+    Log::e("MCP: unknown -mcp-tools \"", std::string(tools), "\" (expected input, inspect or all); using input");
+    server.setMaxTier(McpServer::Tier::Input);
+    }
+  server.setCallLog("mcp-calls.jsonl");
   server.start();
   }
 
@@ -297,6 +310,9 @@ void McpGameTools::onStartLoading() {
   }
 
 void McpGameTools::tick() {
+  // Marvin mode (typed in the menu, or on by default in debug builds) gives cheat keys such as F8
+  if(server.tier()!=McpServer::Tier::All && Gothic::inst().isMarvinEnabled())
+    Gothic::inst().setMarvinEnabled(false);
   server.poll();
   updatePause();
   }
@@ -323,11 +339,32 @@ void McpGameTools::pause(McpServer::Call& c) {
   }
 
 void McpGameTools::setupTools() {
-  auto add = [this](const char* name, const char* desc, const char* schema, void (McpGameTools::*fn)(McpServer::Call&)) {
+  using Tier = McpServer::Tier;
+  // input: only what a human player has - the screen, keyboard and mouse (plus pause and call counts);
+  // inspect: game rules are kept, but with full knowledge (radar, map, coordinates) and player actions done for the client;
+  // all: beyond a player's means (console, Marvin mode) and engine internals (read_log)
+  static const char* inputTools[] = {
+    "screenshot", "press_keys", "mouse_move", "pause", "wait", "call_stats",
+    };
+  static const char* allTools[] = {
+    "console", "read_log",
+    };
+  auto tierOf = [](std::string_view name) {
+    for(auto i:inputTools)
+      if(name==i)
+        return Tier::Input;
+    for(auto i:allTools)
+      if(name==i)
+        return Tier::All;
+    return Tier::Inspect;
+    };
+
+  auto add = [this, tierOf](const char* name, const char* desc, const char* schema, void (McpGameTools::*fn)(McpServer::Call&)) {
     McpServer::Tool t;
     t.name        = name;
     t.description = desc;
     t.inputSchema = schema;
+    t.tier        = tierOf(name);
     t.run         = [this, fn](McpServer::Call& c) { (this->*fn)(c); };
     server.addTool(std::move(t));
     };
@@ -378,6 +415,15 @@ void McpGameTools::setupTools() {
       R"("keys":{"type":"array","items":{"type":"string"}},)"
       R"("hold_ms":{"type":"integer","description":"How long to hold, default 100, max 30000"}},"required":["keys"]})",
       &McpGameTools::pressKeys);
+  add("mouse_move",
+      "Moves the mouse like a player does, through the game's own mouse handling: dx turns the player and camera "
+      "(positive turns right), dy tilts the camera. Units are mouse counts, so the angle depends on the game's mouse "
+      "sensitivity; turning is limited to 720 degrees per second. Needs mouse control enabled in the game settings.",
+      R"({"type":"object","properties":{)"
+      R"("dx":{"type":"number","description":"Horizontal movement, e.g. 100"},)"
+      R"("dy":{"type":"number","description":"Vertical movement, default 0"},)"
+      R"("ms":{"type":"integer","description":"Spread the movement over this time, default 200, max 5000"}}})",
+      &McpGameTools::mouseMove);
   add("turn",
       "Turns the player: by a relative angle, to an absolute angle, towards an NPC, or towards a position.",
       R"({"type":"object","properties":{)"
@@ -495,6 +541,11 @@ void McpGameTools::setupTools() {
       R"("lines":{"type":"integer","description":"Default 50, max 1000"},)"
       R"("filter":{"type":"string","description":"Only lines containing this text"}}})",
       &McpGameTools::readLog);
+  add("call_stats",
+      "How many times each MCP tool was called since the game started, with error counts and time spent; "
+      "for test reports. The call in progress is not counted. Every call is also logged to mcp-calls.jsonl.",
+      noArgs,
+      &McpGameTools::callStats);
   }
 
 void McpGameTools::gameStatus(McpServer::Call& c) {
@@ -959,6 +1010,39 @@ void McpGameTools::turn(McpServer::Call& c) {
   c.text(string_frm("rotation: ", int(std::lround(r))));
   }
 
+void McpGameTools::mouseMove(McpServer::Call& c) {
+  if(Gothic::inst().settingsGetI("GAME","enableMouse")==0)
+    return c.error("mouse control is off in the game settings (GAME.enableMouse)");
+  const double dx = c.num("dx", 0);
+  const double dy = c.num("dy", 0);
+  if(dx==0 && dy==0)
+    return c.error("give 'dx' and/or 'dy'");
+  const uint64_t ms = uint64_t(std::clamp(c.num("ms", 200), 0.0, 5000.0));
+
+  // fed into MainWindow::dMouse a share per frame, as mouse events would be; tickMouse applies it
+  struct State { double dx, dy; int sentX = 0, sentY = 0; };
+  auto st = std::make_shared<State>(State{dx, dy});
+  c.pending = [this, st, ms](McpServer::Call& c) {
+    // the same conditions under which MainWindow::tickMouse drops mouse movement
+    auto camera = Gothic::inst().camera();
+    if(owner.dialogs.hasContent() || Gothic::inst().isPause() || camera==nullptr || camera->isCutscene()) {
+      c.error("the game ignores the mouse right now (menu, dialog, chapter screen or cutscene)");
+      return true;
+      }
+    const uint64_t t    = Application::tickCount()-c.startTime;
+    const double   k    = ms==0 ? 1.0 : std::min(1.0, double(t)/double(ms));
+    const int      wantX = int(std::lround(st->dx*k));
+    const int      wantY = int(std::lround(st->dy*k));
+    owner.dMouse += Point(wantX-st->sentX, wantY-st->sentY);
+    st->sentX = wantX;
+    st->sentY = wantY;
+    if(k<1.0)
+      return false;
+    c.text(string_frm("moved ", st->sentX, ", ", st->sentY));
+    return true;
+    };
+  }
+
 void McpGameTools::newGame(McpServer::Call& c) {
   auto& g     = Gothic::inst();
   auto  world = std::string(c.str("world", g.defaultWorld()));
@@ -1027,6 +1111,36 @@ void McpGameTools::readLog(McpServer::Call& c) {
     out += '\n';
     }
   c.text(out.empty() ? std::string("(empty)") : out);
+  }
+
+void McpGameTools::callStats(McpServer::Call& c) {
+  auto st = server.callStats();
+  std::stable_sort(st.begin(), st.end(), [](const McpServer::ToolStats& a, const McpServer::ToolStats& b) {
+    return a.calls>b.calls;
+    });
+
+  rapidjson::StringBuffer buf;
+  JsonWriter              w(buf);
+  uint32_t                total = 0;
+  w.StartObject();
+  w.Key("toolSet");
+  w.String(McpServer::tierName(server.tier()));
+  w.Key("tools");
+  w.StartArray();
+  for(auto& i:st) {
+    w.StartObject();
+    w.Key("name");   w.String(i.name.c_str());
+    w.Key("calls");  w.Uint(i.calls);
+    w.Key("errors"); w.Uint(i.errors);
+    w.Key("timeMs"); w.Uint64(i.timeMs);
+    w.EndObject();
+    total += i.calls;
+    }
+  w.EndArray();
+  w.Key("totalCalls");
+  w.Uint(total);
+  w.EndObject();
+  c.text(std::string_view(buf.GetString(), buf.GetSize()));
   }
 
 // collects waypoints through the nearest-point search: a filter that rejects every point sees all of them

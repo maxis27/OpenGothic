@@ -124,6 +124,11 @@ CommandLine::CommandLine(int argc, const char** argv) {
         mcp = uint16_t(std::atoi(argv[i]));
         }
       }
+    else if(arg=="-mcp-tools") {
+      ++i;
+      if(i<argc)
+        mcpToolSet = argv[i];
+      }
     else if(arg=="-nomenu") {
       noMenu = true;
       }
