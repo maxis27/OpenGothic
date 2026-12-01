@@ -1159,12 +1159,17 @@ void McpGameTools::walkTo(McpServer::Call& c) {
     int32_t  hp       = 0;
     Vec3     lastPos;
     uint64_t lastMove = 0;
+    Vec3     itemPos;
+    bool     toItem   = false;
     };
   auto st = std::make_shared<State>();
   st->timeout  = uint64_t(std::clamp(c.num("timeout_ms", 120000), 1000.0, 600000.0));
   st->hp       = pl->attribute(ATR_HITPOINTS);
   st->lastPos  = pl->position();
   st->lastMove = Application::tickCount();
+  st->toItem   = item!=nullptr;
+  if(item!=nullptr)
+    st->itemPos = item->position();
   const std::string target = npc!=nullptr ? std::string(npc->displayName()) :
                              item!=nullptr ? std::string(item->displayName()) : wp->name;
 
@@ -1185,6 +1190,9 @@ void McpGameTools::walkTo(McpServer::Call& c) {
       return true;
       };
 
+    // go-to-item may keep the player shuffling on the spot after reaching it
+    if(st->toItem && dist2d(st->itemPos, pl->position())<100.f && std::abs(st->itemPos.y-pl->position().y)<250.f)
+      return finish("arrived", true);
     if(pl->isAiQueueEmpty())
       return finish("arrived", false);
     if(owner.dialogs.isActive())
@@ -1329,6 +1337,7 @@ void McpGameTools::useItem(McpServer::Call& c) {
     int32_t hp    = 0;
     int32_t mana  = 0;
     bool    used  = false;
+    bool    close = false;
     };
   auto st   = std::make_shared<State>();
   st->count = pl->inventory().itemCount(cls);
@@ -1341,12 +1350,15 @@ void McpGameTools::useItem(McpServer::Call& c) {
       c.error("world was unloaded");
       return true;
       }
-    const bool timeout = Application::tickCount()-c.startTime>4000;
+    const bool timeout = Application::tickCount()-c.startTime>6000;
     if(!st->used) {
       // like the inventory screen: put the weapon away, wait until standing; an equipped item is taken off
       if(needsHands && pl->weaponState()!=WeaponState::NoWeapon) {
-        pl->stopAnim("");
-        pl->closeWeapon(false);
+        // start the put-away animation once; restarting it every frame never lets it finish
+        if(!st->close) {
+          pl->stopAnim("");
+          st->close = pl->closeWeapon(false);
+          }
         }
       else if(st->wasEq || !needsHands || pl->bodyStateMasked()==BS_STAND) {
         if(st->wasEq)
