@@ -269,8 +269,11 @@ void McpServer::poll() {
       c->startTime = now;
       auto t = std::find_if(tools.begin(), tools.end(), [&](const Tool& t){ return t.name==c->tool; });
       try {
-        if(t==tools.end() || !isOffered(*t))
-          c->error("unknown tool: " + c->tool); else
+        if(t==tools.end())
+          c->error("unknown tool: " + c->tool);
+        else if(!isOffered(*t))
+          c->error("tool " + c->tool + " is not available: the game was started with -mcp-tools " + tierName(maxTier));
+        else
           t->run(*c);
         }
       catch(const std::exception& e) {
@@ -580,15 +583,13 @@ std::string McpServer::handleRpc(const rapidjson::Value& msg) {
         args = &ar->value;
       }
     const auto toolName = name!=nullptr ? std::string_view(name->GetString(), name->GetStringLength()) : std::string_view();
+    // a tool left out by -mcp-tools still goes to poll(), so the refusal is counted and logged
     const auto tool     = std::find_if(tools.begin(), tools.end(), [&](const Tool& t){ return t.name==toolName; });
-    if(tool==tools.end() || !isOffered(*tool)) {
+    if(tool==tools.end()) {
       std::string msg;
       if(name==nullptr)
-        msg = "missing tool name";
-      else if(tool==tools.end())
+        msg = "missing tool name"; else
         msg = "unknown tool: " + std::string(toolName);
-      else
-        msg = "tool " + std::string(toolName) + " is not available: the game was started with -mcp-tools " + tierName(maxTier);
       rapidjson::Value err(rapidjson::kObjectType);
       err.AddMember("code",    -32602, a);
       err.AddMember("message", jsonStr(msg, a), a);
