@@ -66,11 +66,11 @@ class McpServer final {
     // What a tool lets the client do. -mcp-tools picks the highest tier that is offered:
     // Input - what a human player has (screen, keys, mouse); Inspect - game rules kept, but with full knowledge
     // (radar, map) and player actions done for the client (walk, take, talk);
-    // Cheat - anything beyond a player's means (console).
+    // All - adds what is beyond a player's means (console, Marvin mode) and engine internals (read_log).
     enum class Tier : uint8_t {
       Input,
       Inspect,
-      Cheat,
+      All,
       };
 
     struct Tool {
@@ -141,7 +141,7 @@ class McpServer final {
     std::atomic_bool                   stop{false};
 
     std::vector<Tool>                  tools;
-    Tier                               maxTier = Tier::Cheat;
+    Tier                               maxTier = Tier::All;
     std::string                        callLogPath;
     FILE*                              callLog = nullptr;
     std::vector<ToolStats>             stats;

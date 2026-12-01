@@ -192,7 +192,7 @@ auto McpServer::tierName(Tier t) -> const char* {
   switch(t) {
     case Tier::Input: return "input";
     case Tier::Inspect: return "inspect";
-    case Tier::Cheat: return "all";
+    case Tier::All:     return "all";
     }
   return "all";
   }

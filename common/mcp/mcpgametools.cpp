@@ -284,7 +284,7 @@ McpGameTools::McpGameTools(MainWindow& owner, uint16_t port)
   setupTools();
   const auto tools = CommandLine::inst().mcpTools();
   if(tools=="all")
-    server.setMaxTier(McpServer::Tier::Cheat);
+    server.setMaxTier(McpServer::Tier::All);
   else if(tools=="inspect")
     server.setMaxTier(McpServer::Tier::Inspect);
   else if(tools=="input")
@@ -311,7 +311,7 @@ void McpGameTools::onStartLoading() {
 
 void McpGameTools::tick() {
   // Marvin mode (typed in the menu, or on by default in debug builds) gives cheat keys such as F8
-  if(server.tier()!=McpServer::Tier::Cheat && Gothic::inst().isMarvinEnabled())
+  if(server.tier()!=McpServer::Tier::All && Gothic::inst().isMarvinEnabled())
     Gothic::inst().setMarvinEnabled(false);
   server.poll();
   updatePause();
@@ -342,20 +342,20 @@ void McpGameTools::setupTools() {
   using Tier = McpServer::Tier;
   // input: only what a human player has - the screen, keyboard and mouse (plus pause and call counts);
   // inspect: game rules are kept, but with full knowledge (radar, map, coordinates) and player actions done for the client;
-  // cheat: beyond a player's means (console, Marvin mode) and engine internals (read_log)
+  // all: beyond a player's means (console, Marvin mode) and engine internals (read_log)
   static const char* inputTools[] = {
     "game_status", "screenshot", "press_keys", "mouse_move", "pause", "wait", "call_stats",
     };
-  static const char* cheatTools[] = {
+  static const char* allTools[] = {
     "console", "read_log",
     };
   auto tierOf = [](std::string_view name) {
     for(auto i:inputTools)
       if(name==i)
         return Tier::Input;
-    for(auto i:cheatTools)
+    for(auto i:allTools)
       if(name==i)
-        return Tier::Cheat;
+        return Tier::All;
     return Tier::Inspect;
     };
 
