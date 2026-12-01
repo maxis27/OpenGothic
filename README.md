@@ -197,10 +197,16 @@ Rendering distance is not customizable.
 | `-aa <number>`         | enable anti-aliasing (number = 1-2, 2 = most expensive AA)       |
 | `-window`              | windowed debugging mode (not to be used for playing)             |
 | `-mcp [port]`          | start a local MCP server for AI agents (127.0.0.1, default 7790) |
+| `-mcp-tools <set>`     | MCP tools offered: `all` (default), `fair` or `input`            |
 
 ## MCP server
 `-mcp [port]` starts a [Model Context Protocol](https://modelcontextprotocol.io) server inside the game, so an AI agent can play and test it: read the game state, take screenshots, press keys and run console commands. It listens on `127.0.0.1` only and is off unless the option is given. Connect a client to `http://127.0.0.1:7790/mcp` (Streamable HTTP), for example:
 ```
 claude mcp add --transport http opengothic http://127.0.0.1:7790/mcp
 ```
-Tools: `game_status`, `get_player`, `list_npcs`, `get_inventory`, `screenshot`, `console`, `press_keys`, `turn`, `new_game`, `load_game`, `save_game`, `pause`, `wait`, `read_log`, `find_waypoints`, `path_to`, `walk_to`, `list_items`, `take_item`, `use_item`, `loot_npc`, `list_mobs`, `use_mob`, `take_from_mob`, `dialog`.
+Tools, by the `-mcp-tools` set that offers them:
+- `input` (observe and press keys): `game_status`, `get_player`, `list_npcs`, `get_inventory`, `screenshot`, `press_keys`, `turn`, `new_game`, `pause`, `wait`, `read_log`, `find_waypoints`, `path_to`, `list_items`, `list_mobs`, `call_stats`;
+- `fair` (adds player actions done for the agent): `walk_to`, `take_item`, `use_item`, `loot_npc`, `use_mob`, `take_from_mob`, `dialog`, `load_game`, `save_game`;
+- `all` (adds the cheat tier): `console`.
+
+Tools outside the chosen set are not listed and calls to them fail. Every finished call is appended to `mcp-calls.jsonl` in the working directory (time, tool, arguments, duration, error flag, result text cut to 2000 characters), and `call_stats` returns the number of calls of each tool since the game started.

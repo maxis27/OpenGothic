@@ -49,6 +49,7 @@ class CommandLine {
     bool                aaPreset()         const { return aaPresetId;   }
     std::string_view    defaultSave()      const { return saveDef;    }
     uint16_t            mcpPort()          const { return mcp;        }
+    std::string_view    mcpTools()         const { return mcpToolSet; }
 
     std::string         wrldDef;
 
@@ -61,6 +62,7 @@ class CommandLine {
     std::u16string      gcutscene;
     std::string         saveDef;
     uint16_t            mcp          = 0;
+    std::string         mcpToolSet   = "all";
     bool                devmode      = false;
     bool                noMenu       = false;
     Benchmark           isBenchmark  = Benchmark::None;

@@ -23,6 +23,7 @@
 #include "utils/fileutil.h"
 #include "utils/string_frm.h"
 #include "mainwindow.h"
+#include "commandline.h"
 #include "gothic.h"
 
 using namespace Tempest;
@@ -281,6 +282,18 @@ McpGameTools::McpGameTools(MainWindow& owner, uint16_t port)
   Gothic::inst().onPrintScreen.bind(this, &McpGameTools::onPrintScreen);
   Gothic::inst().onStartLoading.bind(this, &McpGameTools::onStartLoading);
   setupTools();
+  const auto tools = CommandLine::inst().mcpTools();
+  if(tools=="all")
+    server.setMaxTier(McpServer::Tier::Cheat);
+  else if(tools=="fair")
+    server.setMaxTier(McpServer::Tier::Fair);
+  else if(tools=="input")
+    server.setMaxTier(McpServer::Tier::Input);
+  else {
+    Log::e("MCP: unknown -mcp-tools \"", std::string(tools), "\" (expected all, fair or input); using input");
+    server.setMaxTier(McpServer::Tier::Input);
+    }
+  server.setCallLog("mcp-calls.jsonl");
   server.start();
   }
 
@@ -323,11 +336,31 @@ void McpGameTools::pause(McpServer::Call& c) {
   }
 
 void McpGameTools::setupTools() {
-  auto add = [this](const char* name, const char* desc, const char* schema, void (McpGameTools::*fn)(McpServer::Call&)) {
+  using Tier = McpServer::Tier;
+  // input: what a player sees on screen or does with keys and menus; cheat: beyond a player's means
+  static const char* inputTools[] = {
+    "game_status", "get_player", "list_npcs", "get_inventory", "screenshot", "press_keys", "turn",
+    "new_game", "pause", "wait", "find_waypoints", "path_to", "list_items", "list_mobs", "read_log", "call_stats",
+    };
+  static const char* cheatTools[] = {
+    "console",
+    };
+  auto tierOf = [](std::string_view name) {
+    for(auto i:inputTools)
+      if(name==i)
+        return Tier::Input;
+    for(auto i:cheatTools)
+      if(name==i)
+        return Tier::Cheat;
+    return Tier::Fair;
+    };
+
+  auto add = [this, tierOf](const char* name, const char* desc, const char* schema, void (McpGameTools::*fn)(McpServer::Call&)) {
     McpServer::Tool t;
     t.name        = name;
     t.description = desc;
     t.inputSchema = schema;
+    t.tier        = tierOf(name);
     t.run         = [this, fn](McpServer::Call& c) { (this->*fn)(c); };
     server.addTool(std::move(t));
     };
@@ -495,6 +528,11 @@ void McpGameTools::setupTools() {
       R"("lines":{"type":"integer","description":"Default 50, max 1000"},)"
       R"("filter":{"type":"string","description":"Only lines containing this text"}}})",
       &McpGameTools::readLog);
+  add("call_stats",
+      "How many times each MCP tool was called since the game started, with error counts and time spent; "
+      "for test reports. The call in progress is not counted. Every call is also logged to mcp-calls.jsonl.",
+      noArgs,
+      &McpGameTools::callStats);
   }
 
 void McpGameTools::gameStatus(McpServer::Call& c) {
@@ -1027,6 +1065,36 @@ void McpGameTools::readLog(McpServer::Call& c) {
     out += '\n';
     }
   c.text(out.empty() ? std::string("(empty)") : out);
+  }
+
+void McpGameTools::callStats(McpServer::Call& c) {
+  auto st = server.callStats();
+  std::stable_sort(st.begin(), st.end(), [](const McpServer::ToolStats& a, const McpServer::ToolStats& b) {
+    return a.calls>b.calls;
+    });
+
+  rapidjson::StringBuffer buf;
+  JsonWriter              w(buf);
+  uint32_t                total = 0;
+  w.StartObject();
+  w.Key("toolSet");
+  w.String(McpServer::tierName(server.tier()));
+  w.Key("tools");
+  w.StartArray();
+  for(auto& i:st) {
+    w.StartObject();
+    w.Key("name");   w.String(i.name.c_str());
+    w.Key("calls");  w.Uint(i.calls);
+    w.Key("errors"); w.Uint(i.errors);
+    w.Key("timeMs"); w.Uint64(i.timeMs);
+    w.EndObject();
+    total += i.calls;
+    }
+  w.EndArray();
+  w.Key("totalCalls");
+  w.Uint(total);
+  w.EndObject();
+  c.text(std::string_view(buf.GetString(), buf.GetSize()));
   }
 
 // collects waypoints through the nearest-point search: a filter that rejects every point sees all of them

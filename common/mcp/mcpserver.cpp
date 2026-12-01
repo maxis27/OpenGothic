@@ -28,6 +28,7 @@ static void closeSock(intptr_t s) { ::close(int(s)); }
 #include <cctype>
 #include <chrono>
 #include <cstring>
+#include <ctime>
 
 
 using namespace Tempest;
@@ -50,6 +51,30 @@ static rapidjson::Value jsonStr(std::string_view s, rapidjson::Document::Allocat
   rapidjson::Value v;
   v.SetString(s.data(), rapidjson::SizeType(s.size()), a);
   return v;
+  }
+
+static constexpr size_t MaxLoggedText = 2000;
+
+static std::string localTime() {
+  const std::time_t t = std::time(nullptr);
+  std::tm tm = {};
+#if defined(_WIN32)
+  localtime_s(&tm, &t);
+#else
+  localtime_r(&t, &tm);
+#endif
+  char buf[32] = {};
+  std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm);
+  return buf;
+  }
+
+// cut at a UTF-8 character boundary
+static std::string_view clipUtf8(std::string_view s, size_t max) {
+  if(s.size()<=max)
+    return s;
+  while(max>0 && (uint8_t(s[max])&0xC0)==0x80)
+    --max;
+  return s.substr(0, max);
   }
 
 static std::string base64(const std::vector<uint8_t>& data) {
@@ -155,13 +180,41 @@ McpServer::~McpServer() {
 #if defined(_WIN32)
   WSACleanup();
 #endif
+  if(callLog!=nullptr)
+    std::fclose(callLog);
   }
 
 void McpServer::addTool(Tool t) {
   tools.emplace_back(std::move(t));
   }
 
+auto McpServer::tierName(Tier t) -> const char* {
+  switch(t) {
+    case Tier::Input: return "input";
+    case Tier::Fair:  return "fair";
+    case Tier::Cheat: return "all";
+    }
+  return "all";
+  }
+
 bool McpServer::start() {
+  if(!callLogPath.empty() && callLog==nullptr) {
+    callLog = std::fopen(callLogPath.c_str(), "ab");
+    if(callLog==nullptr) {
+      Log::e("MCP: unable to open call log \"", callLogPath, "\"");
+      } else {
+      rapidjson::Document d;
+      d.SetObject();
+      auto& a = d.GetAllocator();
+      d.AddMember("time",    jsonStr(localTime(), a), a);
+      d.AddMember("event",   "start", a);
+      d.AddMember("tools",   rapidjson::StringRef(tierName(maxTier)), a);
+      d.AddMember("port",    int(listenPort), a);
+      const auto line = toJson(d) + "\n";
+      std::fwrite(line.data(), 1, line.size(), callLog);
+      std::fflush(callLog);
+      }
+    }
 #if defined(_WIN32)
   WSADATA wsa = {};
   if(WSAStartup(MAKEWORD(2,2), &wsa)!=0) {
@@ -216,7 +269,7 @@ void McpServer::poll() {
       c->startTime = now;
       auto t = std::find_if(tools.begin(), tools.end(), [&](const Tool& t){ return t.name==c->tool; });
       try {
-        if(t==tools.end())
+        if(t==tools.end() || !isOffered(*t))
           c->error("unknown tool: " + c->tool); else
           t->run(*c);
         }
@@ -224,13 +277,16 @@ void McpServer::poll() {
         c->pending = nullptr;
         c->error(std::string("tool failed: ") + e.what());
         }
-      if(c->pending==nullptr)
+      if(c->pending==nullptr) {
         c->done = true;
+        finishCall(*c, now);
+        }
       continue;
       }
     if(c->pending!=nullptr && c->pending(*c)) {
       c->pending = nullptr;
       c->done    = true;
+      finishCall(*c, now);
       }
     }
 
@@ -247,6 +303,50 @@ void McpServer::poll() {
     }
   if(notify)
     cv.notify_all();
+  }
+
+void McpServer::finishCall(const Call& c, uint64_t now) {
+  const uint64_t timeMs = now>=c.startTime ? now-c.startTime : 0;
+
+  auto st = std::find_if(stats.begin(), stats.end(), [&](const ToolStats& s){ return s.name==c.tool; });
+  if(st==stats.end()) {
+    stats.push_back(ToolStats{c.tool});
+    st = stats.end()-1;
+    }
+  st->calls++;
+  st->timeMs += timeMs;
+  if(c.isError)
+    st->errors++;
+
+  if(callLog==nullptr)
+    return;
+
+  rapidjson::Document d;
+  d.SetObject();
+  auto& a = d.GetAllocator();
+  rapidjson::Value args;
+  args.CopyFrom(c.args, a);
+
+  std::string text;
+  for(auto& i:c.content) {
+    if(!text.empty())
+      text += "\n";
+    text += i.isImage ? std::string("[image]") : i.data;
+    }
+  const auto clipped = clipUtf8(text, MaxLoggedText);
+
+  d.AddMember("time",    jsonStr(localTime(), a), a);
+  d.AddMember("tool",    jsonStr(c.tool, a), a);
+  d.AddMember("args",    args, a);
+  d.AddMember("ms",      timeMs, a);
+  d.AddMember("isError", c.isError, a);
+  d.AddMember("result",  jsonStr(clipped, a), a);
+  if(clipped.size()<text.size())
+    d.AddMember("resultSize", uint64_t(text.size()), a);
+
+  const auto line = toJson(d) + "\n";
+  std::fwrite(line.data(), 1, line.size(), callLog);
+  std::fflush(callLog);
   }
 
 void McpServer::pushLog(std::string_view line) {
@@ -480,11 +580,18 @@ std::string McpServer::handleRpc(const rapidjson::Value& msg) {
         args = &ar->value;
       }
     const auto toolName = name!=nullptr ? std::string_view(name->GetString(), name->GetStringLength()) : std::string_view();
-    const bool known    = std::any_of(tools.begin(), tools.end(), [&](const Tool& t){ return t.name==toolName; });
-    if(!known) {
+    const auto tool     = std::find_if(tools.begin(), tools.end(), [&](const Tool& t){ return t.name==toolName; });
+    if(tool==tools.end() || !isOffered(*tool)) {
+      std::string msg;
+      if(name==nullptr)
+        msg = "missing tool name";
+      else if(tool==tools.end())
+        msg = "unknown tool: " + std::string(toolName);
+      else
+        msg = "tool " + std::string(toolName) + " is not available: the game was started with -mcp-tools " + tierName(maxTier);
       rapidjson::Value err(rapidjson::kObjectType);
       err.AddMember("code",    -32602, a);
-      err.AddMember("message", jsonStr(name==nullptr ? std::string("missing tool name") : "unknown tool: " + std::string(toolName), a), a);
+      err.AddMember("message", jsonStr(msg, a), a);
       resp.AddMember("error", err, a);
       return toJson(resp);
       }
@@ -542,8 +649,10 @@ void McpServer::callTool(const std::string& name, const rapidjson::Value* args,
 
 std::string McpServer::toolsListJson() const {
   std::string ret = R"({"tools":[)";
-  for(size_t i=0; i<tools.size(); ++i) {
-    auto& t = tools[i];
+  bool first = true;
+  for(auto& t:tools) {
+    if(!isOffered(t))
+      continue;
     rapidjson::Document d;
     d.SetObject();
     auto& a = d.GetAllocator();
@@ -554,8 +663,9 @@ std::string McpServer::toolsListJson() const {
     d.AddMember("name",        jsonStr(t.name, a), a);
     d.AddMember("description", jsonStr(t.description, a), a);
     d.AddMember("inputSchema", rapidjson::Value(schema, a), a);
-    if(i>0)
+    if(!first)
       ret += ",";
+    first = false;
     ret += toJson(d);
     }
   ret += "]}";

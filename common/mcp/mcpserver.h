@@ -17,6 +17,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -62,23 +63,50 @@ class McpServer final {
       friend class McpServer;
       };
 
+    // What a tool lets the client do. -mcp-tools picks the highest tier that is offered:
+    // Input - observe the game and press keys; Fair - player actions done for the client (walk, take, talk);
+    // Cheat - anything beyond a player's means (console).
+    enum class Tier : uint8_t {
+      Input,
+      Fair,
+      Cheat,
+      };
+
     struct Tool {
       std::string                name;
       std::string                description;
       std::string                inputSchema; // JSON object
+      Tier                       tier = Tier::Fair;
       std::function<void(Call&)> run;
+      };
+
+    struct ToolStats {
+      std::string name;
+      uint32_t    calls  = 0;
+      uint32_t    errors = 0;
+      uint64_t    timeMs = 0;
       };
 
     explicit McpServer(uint16_t port);
     ~McpServer();
 
     void addTool(Tool t);
+    // before start(): tools above this tier are left out of tools/list and refused
+    void setMaxTier(Tier t) { maxTier = t; }
+    Tier tier() const { return maxTier; }
+    // before start(): append every finished call to this JSON Lines file
+    void setCallLog(std::string path) { callLogPath = std::move(path); }
     bool start();
     void poll();
 
     uint16_t port() const { return listenPort; }
     // main thread: a tool call is running over several frames
     bool     hasPending() const { return !active.empty(); }
+
+    // main thread: calls finished since the game started, in order of first use
+    auto callStats() const -> const std::vector<ToolStats>& { return stats; }
+
+    static auto tierName(Tier t) -> const char*;
 
     static void pushLog(std::string_view line);
     static auto logTail(size_t count, std::string_view filter) -> std::vector<std::string>;
@@ -98,6 +126,8 @@ class McpServer final {
     std::string handleRpc(const rapidjson::Value& msg);
     void        callTool(const std::string& name, const rapidjson::Value* args, rapidjson::Value& result, rapidjson::Document::AllocatorType& a);
     std::string toolsListJson() const;
+    bool        isOffered(const Tool& t) const { return t.tier<=maxTier; }
+    void        finishCall(const Call& c, uint64_t now);
 
     struct Connection {
       std::thread                       thread;
@@ -110,6 +140,10 @@ class McpServer final {
     std::atomic_bool                   stop{false};
 
     std::vector<Tool>                  tools;
+    Tier                               maxTier = Tier::Cheat;
+    std::string                        callLogPath;
+    FILE*                              callLog = nullptr;
+    std::vector<ToolStats>             stats;
     std::vector<Connection>            connections;
 
     std::mutex                         sync;
