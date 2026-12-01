@@ -203,4 +203,4 @@ Rendering distance is not customizable.
 ```
 claude mcp add --transport http opengothic http://127.0.0.1:7790/mcp
 ```
-Tools: `game_status`, `get_player`, `list_npcs`, `get_inventory`, `screenshot`, `console`, `press_keys`, `turn`, `new_game`, `load_game`, `save_game`, `pause`, `wait`, `read_log`, `find_waypoints`, `path_to`, `walk_to`, `list_items`, `take_item`, `use_item`, `loot_npc`, `dialog`.
+Tools: `game_status`, `get_player`, `list_npcs`, `get_inventory`, `screenshot`, `console`, `press_keys`, `turn`, `new_game`, `load_game`, `save_game`, `pause`, `wait`, `read_log`, `find_waypoints`, `path_to`, `walk_to`, `list_items`, `take_item`, `use_item`, `loot_npc`, `list_mobs`, `use_mob`, `take_from_mob`, `dialog`.
