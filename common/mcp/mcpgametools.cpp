@@ -344,7 +344,7 @@ void McpGameTools::setupTools() {
   // inspect: game rules are kept, but with full knowledge (radar, map, coordinates) and player actions done for the client;
   // all: beyond a player's means (console, Marvin mode) and engine internals (read_log)
   static const char* inputTools[] = {
-    "game_status", "screenshot", "press_keys", "mouse_move", "pause", "wait", "call_stats",
+    "screenshot", "press_keys", "mouse_move", "pause", "wait", "call_stats",
     };
   static const char* allTools[] = {
     "console", "read_log",
