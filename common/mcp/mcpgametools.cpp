@@ -1514,12 +1514,13 @@ void McpGameTools::useMob(McpServer::Call& c) {
     return c.error("the object is behind a wall or other obstacle");
   if(pl->weaponState()!=WeaponState::NoWeapon)
     return c.error("put the weapon away first (press_keys Weapon)");
+  // the game may say why it refuses right away, inside interact()
+  const uint64_t seq0   = messageSeq;
+  const int32_t  state0 = mob->stateId();
   if(!owner.player.interact(*mob))
     return c.error("the player can't use it now (busy, or not standing)");
 
   const auto     id     = world->mobsiId(mob);
-  const int32_t  state0 = mob->stateId();
-  const uint64_t seq0   = messageSeq;
   c.pending = [this, pl, id, state0, seq0](McpServer::Call& c) {
     auto world = Gothic::inst().world();
     if(world==nullptr || Gothic::inst().player()!=pl) {
@@ -1572,8 +1573,8 @@ void McpGameTools::useMob(McpServer::Call& c) {
       std::string why;
       for(size_t i=messages.size()-std::min<size_t>(messages.size(), size_t(messageSeq-seq0)); i<messages.size(); ++i)
         why += (why.empty() ? "" : " / ") + gameText(messages[i]);
-      c.error(string_frm("nothing happened with ", name, why.empty() ? std::string() : "; the game says: " + why,
-                         ". Stand closer and face it (turn with 'x'/'z' of the object)."));
+      c.error(string_frm("nothing happened with ", name, why.empty() ? std::string(". Stand closer and face it (turn with 'x'/'z' of the object).")
+                                                                      : "; the game says: " + why));
       return true;
       }
     if(dt>8000) {
