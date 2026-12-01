@@ -435,6 +435,7 @@ void McpGameTools::setupTools() {
       R"({"type":"object","properties":{)"
       R"("waypoint":{"type":"string"},"npc":{"type":"integer","description":"NPC id from list_npcs"},)"
       R"("item":{"type":"integer","description":"Item id from list_items"},)"
+      R"("mob":{"type":"integer","description":"Object id from list_mobs; walks to its nearest waypoint"},)"
       R"("x":{"type":"number"},"y":{"type":"number","description":"Height, optional; without it the nearest waypoint is found in 2D"},"z":{"type":"number"},)"
       R"("timeout_ms":{"type":"integer","description":"Default 120000, max 600000"}}})",
       &McpGameTools::walkTo);
@@ -458,6 +459,23 @@ void McpGameTools::setupTools() {
       R"({"type":"object","properties":{"npc":{"type":"integer","description":"NPC id from list_npcs"},)"
       R"("instance":{"type":"string"}},"required":["npc"]})",
       &McpGameTools::lootNpc);
+  add("list_mobs",
+      "Interactive objects near the player, nearest first: chests, doors, beds, levers, ladders, workbenches. "
+      "Shows whether a chest or door is locked for the player (no key) and its owner (taking from it is theft).",
+      R"({"type":"object","properties":{)"
+      R"("radius":{"type":"number","description":"In cm, default 1500"},)"
+      R"("name":{"type":"string","description":"Case-insensitive substring of name or scheme, e.g. CHESTBIG"},)"
+      R"("limit":{"type":"integer","description":"Default 30"}}})",
+      &McpGameTools::listMobs);
+  add("use_mob",
+      "Uses an interactive object within 300 cm like the action key: opens a chest (lists its items) or starts "
+      "lock picking when it is locked, opens a door, pulls a lever, lies in a bed. The weapon must be put away.",
+      R"({"type":"object","properties":{"mob":{"type":"integer","description":"Object id from list_mobs"}},"required":["mob"]})",
+      &McpGameTools::useMob);
+  add("take_from_mob",
+      "Takes items from the chest opened with use_mob: all, or one instance. Closes the chest unless close=false.",
+      R"({"type":"object","properties":{"instance":{"type":"string"},"close":{"type":"boolean"}}})",
+      &McpGameTools::takeFromMob);
   add("dialog",
       "Advances an open dialog: optionally picks a choice (index into dialogChoices of game_status, from 0), "
       "then plays the lines, skipping each one, until the next choice menu, a trade screen or the end. "
@@ -1081,6 +1099,14 @@ auto McpGameTools::targetWaypoint(McpServer::Call& c, std::string& err) -> const
       }
     return world->findWayPoint(it->position());
     }
+  if(c.arg("mob")!=nullptr) {
+    auto mob = mobArg(c);
+    if(mob==nullptr) {
+      err = "no such object";
+      return nullptr;
+      }
+    return world->findWayPoint(mob->position());
+    }
   if(c.arg("x")!=nullptr && c.arg("y")!=nullptr && c.arg("z")!=nullptr)
     return world->findWayPoint(Vec3(float(c.num("x", 0)), float(c.num("y", 0)), float(c.num("z", 0))));
   if(c.arg("x")!=nullptr && c.arg("z")!=nullptr) {
@@ -1147,6 +1173,9 @@ void McpGameTools::walkTo(McpServer::Call& c) {
   Item* item = nullptr;
   if(npc==nullptr && c.arg("item")!=nullptr && (item = itemArg(c))==nullptr)
     return c.error("no such item");
+  Interactive* mob = nullptr;
+  if(npc==nullptr && item==nullptr && c.arg("mob")!=nullptr && (mob = mobArg(c))==nullptr)
+    return c.error("no such object");
 
   std::string err;
   auto        wp = npc==nullptr ? targetWaypoint(c, err) : nullptr;
@@ -1184,9 +1213,11 @@ void McpGameTools::walkTo(McpServer::Call& c) {
   st->toItem   = item!=nullptr;
   if(item!=nullptr)
     st->itemPos = item->position();
-  st->targetPos = npc!=nullptr ? npc->position() : item!=nullptr ? item->position() : wp->position();
-  const std::string target = npc!=nullptr ? std::string(npc->displayName()) :
-                             item!=nullptr ? std::string(item->displayName()) : wp->name;
+  st->targetPos = npc!=nullptr ? npc->position() : item!=nullptr ? item->position() :
+                  mob!=nullptr ? mob->position() : wp->position();
+  const std::string target = npc!=nullptr  ? std::string(npc->displayName()) :
+                             item!=nullptr ? std::string(item->displayName()) :
+                             mob!=nullptr  ? std::string(mob->displayName()) : wp->name;
 
   c.pending = [this, st, target](McpServer::Call& c) {
     auto world = Gothic::inst().world();
@@ -1209,7 +1240,7 @@ void McpGameTools::walkTo(McpServer::Call& c) {
     if(st->toItem && dist2d(st->itemPos, pl->position())<100.f && std::abs(st->itemPos.y-pl->position().y)<250.f)
       return finish("arrived", true);
     if(pl->isAiQueueEmpty())
-      return finish("arrived", false);
+      return finish(string_frm("arrived, ", int((st->targetPos-pl->position()).length()), " cm from the target"), false);
     if(owner.dialogs.isActive())
       return finish("interrupted: dialog started", true);
     if(pl->attribute(ATR_HITPOINTS)<st->hp)
@@ -1373,6 +1404,174 @@ void McpGameTools::lootNpc(McpServer::Call& c) {
     out += string_frm(" ", symbolName(*world, cls), " x", count, ",").c_str();
     }
   out.pop_back();
+  c.text(out);
+  }
+
+static std::string_view mobType(const Interactive& m) {
+  if(m.isContainer()) return "container";
+  if(m.isDoor())      return "door";
+  if(m.isLadder())    return "ladder";
+  return "other";
+  }
+
+Interactive* McpGameTools::mobArg(McpServer::Call& c) {
+  auto world = Gothic::inst().world();
+  auto v     = c.arg("mob");
+  if(world==nullptr || v==nullptr || !v->IsUint())
+    return nullptr;
+  return world->mobsiById(v->GetUint());
+  }
+
+void McpGameTools::listMobs(McpServer::Call& c) {
+  auto world = Gothic::inst().world();
+  auto pl    = Gothic::inst().player();
+  if(world==nullptr || pl==nullptr)
+    return c.error("no world: game is not running");
+
+  const float  radius = float(c.num("radius", 1500));
+  const auto   filter = c.str("name");
+  const size_t limit  = size_t(std::max(1.0, c.num("limit", 30)));
+  const Vec3   at     = pl->position();
+
+  std::vector<std::pair<float,uint32_t>> found;
+  for(uint32_t i=0; auto m = world->mobsiById(i); ++i) {
+    const float d = (m->position()-at).length();
+    if(d>radius)
+      continue;
+    if(!filter.empty() && !icontains(m->displayName(), filter) && !icontains(m->schemeName(), filter))
+      continue;
+    found.emplace_back(d, i);
+    }
+  std::sort(found.begin(), found.end());
+  if(found.size()>limit)
+    found.resize(limit);
+
+  rapidjson::StringBuffer buf;
+  JsonWriter              w(buf);
+  w.StartArray();
+  for(auto& [d, id]:found) {
+    auto m = world->mobsiById(id);
+    w.StartObject();
+    w.Key("id");       w.Uint(id);
+    w.Key("name");     writeStr(w, m->displayName());
+    w.Key("scheme");   writeStr(w, m->schemeName());
+    w.Key("type");     writeStr(w, mobType(*m));
+    w.Key("position"); writeVec(w, m->position());
+    w.Key("distance"); w.Int(int(std::lround(d)));
+    w.Key("state");    w.Int(m->stateId());
+    if(m->isContainer() || m->isDoor()) {
+      w.Key("locked"); w.Bool(m->needToLockpick(*pl));
+      }
+    if(!m->ownerName().empty()) {
+      w.Key("owner"); writeStr(w, m->ownerName());
+      }
+    w.Key("inUse");    w.Bool(!m->isAvailable());
+    w.EndObject();
+    }
+  w.EndArray();
+  c.text(std::string_view(buf.GetString(), buf.GetSize()));
+  }
+
+void McpGameTools::useMob(McpServer::Call& c) {
+  auto world = Gothic::inst().world();
+  auto pl    = Gothic::inst().player();
+  if(world==nullptr || pl==nullptr)
+    return c.error("no world: game is not running");
+  auto mob = mobArg(c);
+  if(mob==nullptr)
+    return c.error("give 'mob', an id from list_mobs");
+  const float d = (mob->position()-pl->position()).length();
+  if(d>300.f)
+    return c.error(string_frm("the object is ", int(d), " cm away; walk_to it with 'mob' first (within 300 cm)"));
+  if(!mob->canSeeNpc(*pl, true))
+    return c.error("the object is behind a wall or other obstacle");
+  if(pl->weaponState()!=WeaponState::NoWeapon)
+    return c.error("put the weapon away first (press_keys Weapon)");
+  if(!owner.player.interact(*mob))
+    return c.error("the player can't use it now (busy, or not standing)");
+
+  const auto id = world->mobsiId(mob);
+  c.pending = [this, pl, id](McpServer::Call& c) {
+    auto world = Gothic::inst().world();
+    if(world==nullptr || Gothic::inst().player()!=pl) {
+      c.error("world was unloaded");
+      return true;
+      }
+    auto       mob = world->mobsiById(id);
+    const auto inv = owner.inventory.isOpen();
+    if(inv==InventoryMenu::State::LockPicking) {
+      c.text("locked: press_keys Left or Right for each step of the lock code (a wrong step may break the lockpick "
+             "and restarts the code), Back to give up; the chest opens when the code is complete. "
+             "Needs ItKE_Lockpick, or the key.");
+      return true;
+      }
+    if(inv==InventoryMenu::State::Chest && mob!=nullptr) {
+      rapidjson::StringBuffer buf;
+      JsonWriter              w(buf);
+      w.StartObject();
+      w.Key("opened"); writeStr(w, mob->displayName());
+      w.Key("items");
+      w.StartArray();
+      for(auto it = mob->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it) {
+        w.StartObject();
+        w.Key("instance"); writeStr(w, symbolName(*world, it->clsId()));
+        w.Key("name");     writeStr(w, it->displayName());
+        w.Key("count");    w.Uint64(it.count());
+        w.EndObject();
+        }
+      w.EndArray();
+      w.Key("hint"); w.String("take_from_mob takes items; press_keys Escape closes the chest");
+      w.EndObject();
+      c.text(std::string_view(buf.GetString(), buf.GetSize()));
+      return true;
+      }
+    if(owner.dialogs.isActive()) {
+      c.text("a dialog opened (e.g. sleeping in a bed); use the dialog tool");
+      return true;
+      }
+    const uint64_t dt = Application::tickCount()-c.startTime;
+    if(pl->interactive()==nullptr && dt>500) {
+      c.text(string_frm("used ", mob!=nullptr ? gameText(mob->displayName()) : std::string("object"),
+                        ", state ", mob!=nullptr ? mob->stateId() : 0));
+      return true;
+      }
+    if(dt>8000) {
+      c.text(string_frm("in use: ", mob!=nullptr ? gameText(mob->displayName()) : std::string("object"),
+                        ", state ", mob!=nullptr ? mob->stateId() : 0,
+                        "; press_keys Forward/Back to change its state, ActionGeneric or Back to leave"));
+      return true;
+      }
+    return false;
+    };
+  }
+
+void McpGameTools::takeFromMob(McpServer::Call& c) {
+  auto world = Gothic::inst().world();
+  auto pl    = Gothic::inst().player();
+  if(world==nullptr || pl==nullptr)
+    return c.error("no world: game is not running");
+  auto mob = pl->interactive();
+  if(mob==nullptr || !mob->isContainer() || owner.inventory.isOpen()!=InventoryMenu::State::Chest)
+    return c.error("no chest is open; open one with use_mob first");
+
+  const auto inst = c.str("instance");
+  std::vector<std::pair<size_t,size_t>> loot;
+  for(auto it = mob->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it)
+    if(inst.empty() || iequals(symbolName(*world, it->clsId()), inst))
+      loot.emplace_back(it->clsId(), it.count());
+  if(loot.empty())
+    return c.error(inst.empty() ? std::string("the chest is empty") : "the chest has no " + std::string(inst));
+
+  std::string out = "took:";
+  for(auto& [cls, count]:loot) {
+    pl->addItem(cls, *mob, count);
+    out += string_frm(" ", symbolName(*world, cls), " x", count, ",").c_str();
+    }
+  out.pop_back();
+  if(c.flag("close", true)) {
+    owner.inventory.close();
+    out += "; chest closed";
+    }
   c.text(out);
   }
 
