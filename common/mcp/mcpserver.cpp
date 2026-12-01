@@ -270,7 +270,7 @@ void McpServer::poll() {
           c->error("unknown tool: " + c->tool);
         else if(!isOffered(*t))
           c->error("tool " + c->tool + " is not available with the tool set " + tierName(tier()) +
-                   " (input < assist < inspect < all; see -mcp-tools and lower_tools)");
+                   " (input < assist < inspect < all; see -mcp-tools)");
         else
           t->run(*c);
         }
