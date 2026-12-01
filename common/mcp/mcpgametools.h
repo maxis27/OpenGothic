@@ -55,6 +55,8 @@ class McpGameTools final {
     void listItems   (McpServer::Call& c);
     void takeItem    (McpServer::Call& c);
     void useItem     (McpServer::Call& c);
+    void lootNpc     (McpServer::Call& c);
+    void dialog      (McpServer::Call& c);
 
     bool parseKey(std::string_view name, Key& k) const;
     static std::string keyName(const Key& k);

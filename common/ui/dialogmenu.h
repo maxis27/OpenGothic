@@ -36,6 +36,10 @@ class DialogMenu : public Tempest::Widget {
     auto choices() const -> const std::vector<GameScript::DlgChoice>& { return choice; }
     size_t selectedChoice() const { return dlgSel; }
     bool isChoiceMenuActive() const;
+    bool selectChoice(size_t id) { if(!isChoiceMenuActive() || id>=choice.size()) return false; dlgSel = id; onSelect(); return true; }
+    auto currentLine() const -> std::string_view { return current.time>0 ? std::string_view(current.txt) : std::string_view(); }
+    bool isPlayerLine() const { return curentIsPl; }
+    void skipPhrase();
 
     void print      (std::string_view msg);
     void printScreen(std::string_view msg, int x, int y, int time, const GthFont &font);
@@ -118,7 +122,6 @@ class DialogMenu : public Tempest::Widget {
     Tempest::Size processTextMultiline(Tempest::Painter* p, int x, int y, int w, int h, std::string_view txt, bool isPl);
 
     void startTrade();
-    void skipPhrase();
 
     InventoryMenu&                      trade;
     Pipe                                pipe;

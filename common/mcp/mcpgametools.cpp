@@ -447,10 +447,23 @@ void McpGameTools::setupTools() {
       R"("limit":{"type":"integer","description":"Default 30"}}})",
       &McpGameTools::listItems);
   add("take_item",
-      "Picks up an item from the ground (id from list_items or get_player focus). The player must stand within "
-      "300 cm of it; walk_to with 'item' gets there.",
-      R"({"type":"object","properties":{"item":{"type":"integer"}},"required":["item"]})",
+      "Picks up an item from the ground: by id (from list_items or get_player focus), or the nearest visible "
+      "one of an instance. The player must stand within 300 cm with nothing in between; walk_to with 'item' "
+      "gets there. A drawn weapon is put away first.",
+      R"({"type":"object","properties":{"item":{"type":"integer"},)"
+      R"("instance":{"type":"string","description":"e.g. ItPl_Health_Herb_01; used when 'item' is omitted"}}})",
       &McpGameTools::takeItem);
+  add("loot_npc",
+      "Takes the items of a dead or unconscious NPC within 300 cm, like the ransack screen: all of them, or one instance.",
+      R"({"type":"object","properties":{"npc":{"type":"integer","description":"NPC id from list_npcs"},)"
+      R"("instance":{"type":"string"}},"required":["npc"]})",
+      &McpGameTools::lootNpc);
+  add("dialog",
+      "Advances an open dialog: optionally picks a choice (index into dialogChoices of game_status, from 0), "
+      "then plays the lines, skipping each one, until the next choice menu, a trade screen or the end. "
+      "Returns the lines said and the new choices.",
+      R"({"type":"object","properties":{"choice":{"type":"integer"}}})",
+      &McpGameTools::dialog);
   add("use_item",
       "Uses an item from the player's inventory by instance name, as from the inventory screen: drinks a potion, "
       "eats food, reads a scroll, equips or unequips a weapon or armor. A drawn weapon is put away first "
@@ -1161,6 +1174,7 @@ void McpGameTools::walkTo(McpServer::Call& c) {
     uint64_t lastMove = 0;
     Vec3     itemPos;
     bool     toItem   = false;
+    Vec3     targetPos;
     };
   auto st = std::make_shared<State>();
   st->timeout  = uint64_t(std::clamp(c.num("timeout_ms", 120000), 1000.0, 600000.0));
@@ -1170,6 +1184,7 @@ void McpGameTools::walkTo(McpServer::Call& c) {
   st->toItem   = item!=nullptr;
   if(item!=nullptr)
     st->itemPos = item->position();
+  st->targetPos = npc!=nullptr ? npc->position() : item!=nullptr ? item->position() : wp->position();
   const std::string target = npc!=nullptr ? std::string(npc->displayName()) :
                              item!=nullptr ? std::string(item->displayName()) : wp->name;
 
@@ -1205,8 +1220,11 @@ void McpGameTools::walkTo(McpServer::Call& c) {
       st->lastPos  = pl->position();
       st->lastMove = now;
       }
-    if(now-st->lastMove>5000)
-      return finish("interrupted: stuck, no progress for 5 s", true);
+    if(now-st->lastMove>5000) {
+      const int left = int((st->targetPos-pl->position()).length());
+      return finish(string_frm("interrupted: stuck, no progress for 5 s, ", left, " cm from the target",
+                               left>300 ? "; probably unreachable this way" : ""), true);
+      }
     if(now-c.startTime>st->timeout)
       return finish("timed out", true);
     return false;
@@ -1264,19 +1282,38 @@ void McpGameTools::takeItem(McpServer::Call& c) {
   auto pl    = Gothic::inst().player();
   if(world==nullptr || pl==nullptr)
     return c.error("no world: game is not running");
-  auto it = itemArg(c);
-  if(it==nullptr)
-    return c.error("no such item");
-  const float d = (it->position()-pl->position()).length();
-  if(d>300.f)
-    return c.error(string_frm("item is ", int(d), " cm away; walk_to it with 'item' first (within 300 cm)"));
+
+  Item* it = nullptr;
+  if(auto inst = c.str("instance"); !inst.empty() && c.arg("item")==nullptr) {
+    // nearest item of that instance in reach: ids shift after every pickup
+    float best = 300.f;
+    world->detectItem(pl->position(), best, [&](Item& i) {
+      const float d = (i.position()-pl->position()).length();
+      if(d<=best && iequals(symbolName(*world, i.clsId()), inst) && pl->canSeeItem(i, true)) {
+        it   = &i;
+        best = d;
+        }
+      });
+    if(it==nullptr)
+      return c.error("no visible " + std::string(inst) + " within 300 cm");
+    } else {
+    it = itemArg(c);
+    if(it==nullptr)
+      return c.error("no such item; give 'item' (id from list_items) or 'instance'");
+    const float d = (it->position()-pl->position()).length();
+    if(d>300.f)
+      return c.error(string_frm("item is ", int(d), " cm away; walk_to it with 'item' first (within 300 cm)"));
+    if(!pl->canSeeItem(*it, true))
+      return c.error("the item is behind a wall or other obstacle");
+    }
 
   const size_t cls    = it->clsId();
   const size_t before = pl->inventory().itemCount(cls);
   const auto   name   = gameText(it->displayName());
   const auto   id     = world->itmId(&it->handle());
-  // right after moving the player is still busy for a moment: retry for a while
-  c.pending = [this, pl, cls, before, name, id](McpServer::Call& c) {
+  auto         close  = std::make_shared<bool>(false);
+  // like the player: put a drawn weapon away first; right after moving the player is still busy for a moment
+  c.pending = [this, pl, cls, before, name, id, close](McpServer::Call& c) {
     auto world = Gothic::inst().world();
     if(world==nullptr || Gothic::inst().player()!=pl) {
       c.error("world was unloaded");
@@ -1287,15 +1324,110 @@ void McpGameTools::takeItem(McpServer::Call& c) {
       c.error("the item is gone");
       return true;
       }
-    if(owner.player.interact(*it)) {
+    if(pl->weaponState()!=WeaponState::NoWeapon) {
+      if(!*close) {
+        pl->stopAnim("");
+        *close = pl->closeWeapon(false);
+        }
+      }
+    else if(owner.player.interact(*it)) {
       c.text(string_frm("took ", name, ", now ", pl->inventory().itemCount(cls), " in inventory (was ", before, ")"));
       return true;
       }
-    if(Application::tickCount()-c.startTime>2000) {
-      c.error("the player can't take it now (busy, in combat mode, or not standing)");
+    if(Application::tickCount()-c.startTime>4000) {
+      c.error("the player can't take it now (busy, falling, or can't put the weapon away)");
       return true;
       }
     return false;
+    };
+  }
+
+void McpGameTools::lootNpc(McpServer::Call& c) {
+  auto world = Gothic::inst().world();
+  auto pl    = Gothic::inst().player();
+  if(world==nullptr || pl==nullptr)
+    return c.error("no world: game is not running");
+  auto npc = c.arg("npc")!=nullptr ? npcArg(c, "npc") : nullptr;
+  if(npc==nullptr || npc==pl)
+    return c.error("give 'npc', an id from list_npcs");
+  if(!npc->isDown())
+    return c.error("the NPC is not down (dead or unconscious)");
+  if(pl->isDown())
+    return c.error("the player is down");
+  const float d = (npc->position()-pl->position()).length();
+  if(d>300.f)
+    return c.error(string_frm("the NPC is ", int(d), " cm away; walk_to it first (within 300 cm)"));
+
+  // like the ransack screen: everything the NPC doesn't wear
+  const auto inst = c.str("instance");
+  std::vector<std::pair<size_t,size_t>> loot;
+  for(auto it = npc->inventory().iterator(Inventory::T_Ransack); it.isValid(); ++it)
+    if(inst.empty() || iequals(symbolName(*world, it->clsId()), inst))
+      loot.emplace_back(it->clsId(), it.count());
+  if(loot.empty())
+    return c.error(inst.empty() ? std::string("nothing to take") : "the NPC has no " + std::string(inst));
+
+  std::string out = "took:";
+  for(auto& [cls, count]:loot) {
+    pl->addItem(cls, *npc, count);
+    out += string_frm(" ", symbolName(*world, cls), " x", count, ",").c_str();
+    }
+  out.pop_back();
+  c.text(out);
+  }
+
+void McpGameTools::dialog(McpServer::Call& c) {
+  auto& dlg = owner.dialogs;
+  if(!dlg.isActive())
+    return c.error("no dialog is open; walk_to an NPC, then press_keys ActionGeneric to talk");
+  if(auto v = c.arg("choice"); v!=nullptr) {
+    if(!v->IsUint())
+      return c.error("'choice' must be an index into dialogChoices from game_status, from 0");
+    if(!dlg.isChoiceMenuActive())
+      return c.error("no choice menu right now; call dialog without 'choice' to play the lines first");
+    if(!dlg.selectChoice(v->GetUint()))
+      return c.error(string_frm("no choice ", v->GetUint(), ": there are ", dlg.choices().size()));
+    }
+
+  // plays (and skips) the lines until the next choice menu or the end of the dialog
+  auto lines = std::make_shared<std::vector<std::string>>();
+  c.pending = [this, lines](McpServer::Call& c) {
+    auto& dlg  = owner.dialogs;
+    auto  line = dlg.currentLine();
+    if(!line.empty()) {
+      auto txt = std::string(dlg.isPlayerLine() ? "player: " : "npc: ") + gameText(line);
+      if(lines->empty() || lines->back()!=txt)
+        lines->push_back(std::move(txt));
+      dlg.skipPhrase();
+      return false;
+      }
+
+    const bool choices = dlg.isActive() && dlg.isChoiceMenuActive();
+    const bool ended   = !dlg.isActive();
+    const bool trade   = owner.inventory.isActive();
+    if(!choices && !ended && !trade && Application::tickCount()-c.startTime<60000)
+      return false;
+
+    rapidjson::StringBuffer buf;
+    JsonWriter              w(buf);
+    w.StartObject();
+    w.Key("lines");
+    w.StartArray();
+    for(auto& l:*lines)
+      w.String(l.data(), rapidjson::SizeType(l.size()));
+    w.EndArray();
+    w.Key("state");
+    w.String(ended ? "ended" : trade ? "trade" : choices ? "choices" : "timed out");
+    if(choices) {
+      w.Key("choices");
+      w.StartArray();
+      for(auto& ch:dlg.choices())
+        writeStr(w, ch.title);
+      w.EndArray();
+      }
+    w.EndObject();
+    c.text(std::string_view(buf.GetString(), buf.GetSize()));
+    return true;
     };
   }
 
