@@ -77,6 +77,8 @@ class McpServer final {
     void poll();
 
     uint16_t port() const { return listenPort; }
+    // main thread: a tool call is running over several frames
+    bool     hasPending() const { return !active.empty(); }
 
     static void pushLog(std::string_view line);
     static auto logTail(size_t count, std::string_view filter) -> std::vector<std::string>;
