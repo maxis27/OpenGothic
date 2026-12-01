@@ -19,6 +19,7 @@
 #include "world/waypoint.h"
 #include "world/waypath.h"
 #include "world/aiqueue.h"
+#include "game/aistate.h"
 #include "utils/fileutil.h"
 #include "utils/string_frm.h"
 #include "mainwindow.h"
@@ -268,7 +269,7 @@ static void writeNpcBase(JsonWriter& w, World& world, Npc& npc) {
   w.Key("guild");     w.Uint(npc.guild());
   w.Key("weapon");    writeStr(w, weaponStateName(npc.weaponState()));
   w.Key("bodyState"); writeStr(w, bodyStateNames[uint32_t(npc.bodyState()) & 0x1F]);
-  w.Key("aiState");   writeStr(w, npc.aiStateName());
+  w.Key("aiState");   writeStr(w, npc.aiStateFn().isValid() ? world.script().aiState(npc.aiStateFn()).name() : "");
   w.Key("dead");      w.Bool(npc.isDead());
   w.Key("unconscious"); w.Bool(npc.isUnconscious());
   }
@@ -284,6 +285,8 @@ McpGameTools::McpGameTools(MainWindow& owner, uint16_t port)
   }
 
 McpGameTools::~McpGameTools() {
+  if(mcpPaused)
+    Gothic::inst().popPause();
   Gothic::inst().onPrint      .ubind(this, &McpGameTools::onPrint);
   Gothic::inst().onPrintScreen.ubind(this, &McpGameTools::onPrintScreen);
   Gothic::inst().onStartLoading.ubind(this, &McpGameTools::onStartLoading);
@@ -295,6 +298,28 @@ void McpGameTools::onStartLoading() {
 
 void McpGameTools::tick() {
   server.poll();
+  updatePause();
+  }
+
+void McpGameTools::updatePause() {
+  // game time runs only while a tool call that needs it (wait, walk_to, press_keys, ...) is in progress
+  const bool want = holdPause && !server.hasPending() && Gothic::inst().world()!=nullptr;
+  if(want==mcpPaused)
+    return;
+  if(want)
+    Gothic::inst().pushPause(); else
+    Gothic::inst().popPause();
+  mcpPaused = want;
+  }
+
+void McpGameTools::pause(McpServer::Call& c) {
+  auto v = c.arg("paused");
+  if(v==nullptr || !v->IsBool())
+    return c.error("'paused' must be true or false");
+  holdPause = v->GetBool();
+  updatePause();
+  c.text(holdPause ? "paused: the game runs only during wait, walk_to, press_keys and other calls that take time"
+                   : "running");
   }
 
 void McpGameTools::setupTools() {
@@ -346,7 +371,9 @@ void McpGameTools::setupTools() {
       "player's key bindings, or a physical key (A-Z, 0-9, F1-F12, Escape, Return, Space, Tab, Back, Delete, "
       "Up, Down, Left, Right, LShift, LCtrl, LAlt, MouseLeft, MouseRight, MouseMiddle). Prefix with 'key:' to "
       "force the physical key when the name is also an action (e.g. 'key:Left'). Menus and dialogs use Up, "
-      "Down, Return and Escape.",
+      "Down, Return and Escape. Fighting: 'Weapon' draws or sheathes; with a weapon drawn, "
+      "['ActionGeneric','Forward'] attacks forward, ['ActionGeneric','Left'/'Right'] swings sideways, "
+      "['ActionGeneric','Back'] or 'Parade' blocks. A bow needs ActionGeneric held to aim, then released.",
       R"({"type":"object","properties":{)"
       R"("keys":{"type":"array","items":{"type":"string"}},)"
       R"("hold_ms":{"type":"integer","description":"How long to hold, default 100, max 30000"}},"required":["keys"]})",
@@ -371,6 +398,11 @@ void McpGameTools::setupTools() {
       "Saves the game to a slot (1-20, or 0 for the quick save).",
       R"({"type":"object","properties":{"slot":{"type":"integer"},"name":{"type":"string"}},"required":["slot"]})",
       &McpGameTools::saveGame);
+  add("pause",
+      "Pauses the game between tool calls. While paused, game time runs only during calls that take time "
+      "(wait, walk_to, press_keys, use_item, take_item, ...), so nothing happens while you think.",
+      R"({"type":"object","properties":{"paused":{"type":"boolean"}},"required":["paused"]})",
+      &McpGameTools::pause);
   add("wait",
       "Lets the game run, for a time or until a condition: 'in_game' (world loaded, no loading screen or video) "
       "or 'idle' (no loading or saving in progress). Intro videos need Escape (press_keys) to be skipped.",
@@ -380,26 +412,30 @@ void McpGameTools::setupTools() {
       &McpGameTools::wait);
   add("find_waypoints",
       "Waypoints of the world's waynet, nearest first: by name substring and/or around a position "
-      "(the player when x/z are omitted). Waypoint names work with walk_to, path_to and console 'aigoto'.",
+      "(the player when x/z are omitted). Distance is 3D around the player or when y is given, else 2D. "
+      "Waypoint names work with walk_to and path_to.",
       R"({"type":"object","properties":{)"
       R"("name":{"type":"string","description":"Case-insensitive substring"},)"
-      R"("x":{"type":"number"},"z":{"type":"number"},)"
+      R"("x":{"type":"number"},"y":{"type":"number","description":"Height, optional"},"z":{"type":"number"},)"
       R"("radius":{"type":"number","description":"In cm, default 5000; ignored when only 'name' is given"},)"
       R"("limit":{"type":"integer","description":"Default 30"}}})",
       &McpGameTools::findWaypoints);
   add("path_to",
-      "Route over the waynet from the player to a waypoint, an NPC or the waypoint nearest to x/z, as a list "
-      "of waypoints with positions. Does not move the player.",
+      "Route over the waynet from the player to a waypoint, an NPC, an item or the waypoint nearest to x/y/z, "
+      "as a list of waypoints with positions. Does not move the player.",
       R"({"type":"object","properties":{)"
       R"("waypoint":{"type":"string"},"npc":{"type":"integer","description":"NPC id from list_npcs"},)"
-      R"("x":{"type":"number"},"z":{"type":"number"}}})",
+      R"("item":{"type":"integer","description":"Item id from list_items"},)"
+      R"("x":{"type":"number"},"y":{"type":"number","description":"Height, optional; without it the nearest waypoint is found in 2D"},"z":{"type":"number"}}})",
       &McpGameTools::pathTo);
   add("walk_to",
-      "Walks the player along the waynet to a waypoint, an NPC or the waypoint nearest to x/z, like NPC AI. "
-      "Returns when arrived or interrupted: dialog started, player took damage, stuck, or timeout.",
+      "Walks the player along the waynet to a waypoint, an NPC, an item (close enough for take_item) or the "
+      "waypoint nearest to x/y/z, like NPC AI. Returns when arrived or interrupted: dialog started, player took "
+      "damage, stuck, or timeout.",
       R"({"type":"object","properties":{)"
       R"("waypoint":{"type":"string"},"npc":{"type":"integer","description":"NPC id from list_npcs"},)"
-      R"("x":{"type":"number"},"z":{"type":"number"},)"
+      R"("item":{"type":"integer","description":"Item id from list_items"},)"
+      R"("x":{"type":"number"},"y":{"type":"number","description":"Height, optional; without it the nearest waypoint is found in 2D"},"z":{"type":"number"},)"
       R"("timeout_ms":{"type":"integer","description":"Default 120000, max 600000"}}})",
       &McpGameTools::walkTo);
   add("list_items",
@@ -411,12 +447,14 @@ void McpGameTools::setupTools() {
       R"("limit":{"type":"integer","description":"Default 30"}}})",
       &McpGameTools::listItems);
   add("take_item",
-      "Picks up an item from the ground (id from list_items or get_player focus). The player must stand close to it.",
+      "Picks up an item from the ground (id from list_items or get_player focus). The player must stand within "
+      "300 cm of it; walk_to with 'item' gets there.",
       R"({"type":"object","properties":{"item":{"type":"integer"}},"required":["item"]})",
       &McpGameTools::takeItem);
   add("use_item",
       "Uses an item from the player's inventory by instance name, as from the inventory screen: drinks a potion, "
-      "eats food, reads a scroll, equips or unequips a weapon or armor.",
+      "eats food, reads a scroll, equips or unequips a weapon or armor. A drawn weapon is put away first "
+      "to drink or eat. Returns an error when the item had no effect.",
       R"({"type":"object","properties":{"instance":{"type":"string","description":"e.g. ItPo_Health_01"}},"required":["instance"]})",
       &McpGameTools::useItem);
   add("read_log",
@@ -448,6 +486,7 @@ void McpGameTools::gameStatus(McpServer::Call& c) {
 
   w.Key("menuOpen");      w.Bool(owner.rootMenu.isActive());
   w.Key("paused");        w.Bool(g.isPause());
+  w.Key("mcpPause");      w.Bool(holdPause);
   w.Key("inventoryOpen"); w.Bool(owner.inventory.isActive());
   w.Key("documentOpen");  w.Bool(owner.document.isActive());
   w.Key("chapterOpen");   w.Bool(owner.chapter.isActive());
@@ -826,28 +865,29 @@ void McpGameTools::pressKeys(McpServer::Call& c) {
     return c.error("'keys' must be a non-empty array of key names");
 
   std::vector<Key> parsed;
+  std::string      names = "pressed:";
   for(auto& v:keys->GetArray()) {
     Key k;
     if(!v.IsString() || !parseKey(std::string_view(v.GetString(), v.GetStringLength()), k))
       return c.error(std::string("unknown or unbound key: ") + (v.IsString() ? v.GetString() : "?"));
     parsed.push_back(k);
+    const auto key = keyName(k);
+    names += ' ';
+    names += v.GetString();
+    if(!iequals(key, v.GetString()))
+      names += " (" + key + ")";
     }
 
   const uint64_t hold = uint64_t(std::clamp(c.num("hold_ms", 100), 0.0, 30000.0));
   for(auto& k:parsed)
     keyEvent(k, true);
 
-  c.pending = [this, parsed, hold](McpServer::Call& c) {
+  c.pending = [this, parsed, hold, names](McpServer::Call& c) {
     if(Application::tickCount()-c.startTime<hold)
       return false;
     for(auto i=parsed.rbegin(); i!=parsed.rend(); ++i)
       keyEvent(*i, false);
-    std::string ret = "pressed:";
-    for(auto& k:parsed) {
-      ret += ' ';
-      ret += keyName(k);
-      }
-    c.text(ret);
+    c.text(names);
     return true;
     };
   }
@@ -972,13 +1012,14 @@ void McpGameTools::findWaypoints(McpServer::Call& c) {
 
   const auto   filter  = c.str("name");
   const bool   hasPos  = c.arg("x")!=nullptr && c.arg("z")!=nullptr;
-  const Vec3   at      = hasPos ? Vec3(float(c.num("x", 0)), 0, float(c.num("z", 0))) : pl->position();
+  const bool   is3d    = !hasPos || c.arg("y")!=nullptr;
+  const Vec3   at      = hasPos ? Vec3(float(c.num("x", 0)), float(c.num("y", 0)), float(c.num("z", 0))) : pl->position();
   const float  radius  = (filter.empty() || hasPos || c.arg("radius")!=nullptr) ? float(c.num("radius", 5000)) : 1e9f;
   const size_t limit   = size_t(std::max(1.0, c.num("limit", 30)));
 
   std::vector<std::pair<float,const WayPoint*>> found;
   forEachWayPoint(*world, [&](const WayPoint& wp) {
-    const float d = dist2d(wp.position(), at);
+    const float d = is3d ? (wp.position()-at).length() : dist2d(wp.position(), at);
     if(d>radius)
       return;
     if(!filter.empty() && !icontains(wp.name, filter))
@@ -1019,6 +1060,16 @@ auto McpGameTools::targetWaypoint(McpServer::Call& c, std::string& err) -> const
       }
     return world->findWayPoint(npc->position());
     }
+  if(c.arg("item")!=nullptr) {
+    auto it = itemArg(c);
+    if(it==nullptr) {
+      err = "no such item";
+      return nullptr;
+      }
+    return world->findWayPoint(it->position());
+    }
+  if(c.arg("x")!=nullptr && c.arg("y")!=nullptr && c.arg("z")!=nullptr)
+    return world->findWayPoint(Vec3(float(c.num("x", 0)), float(c.num("y", 0)), float(c.num("z", 0))));
   if(c.arg("x")!=nullptr && c.arg("z")!=nullptr) {
     const Vec3      at(float(c.num("x", 0)), 0, float(c.num("z", 0)));
     const WayPoint* ret  = nullptr;
@@ -1032,7 +1083,7 @@ auto McpGameTools::targetWaypoint(McpServer::Call& c, std::string& err) -> const
       });
     return ret;
     }
-  err = "give 'waypoint', 'npc', or 'x' and 'z'";
+  err = "give 'waypoint', 'npc', 'item', or 'x' and 'z'";
   return nullptr;
   }
 
@@ -1080,6 +1131,9 @@ void McpGameTools::walkTo(McpServer::Call& c) {
   Npc* npc = nullptr;
   if(c.arg("npc")!=nullptr && (npc = npcArg(c, "npc"))==nullptr)
     return c.error("no such NPC");
+  Item* item = nullptr;
+  if(npc==nullptr && c.arg("item")!=nullptr && (item = itemArg(c))==nullptr)
+    return c.error("no such item");
 
   std::string err;
   auto        wp = npc==nullptr ? targetWaypoint(c, err) : nullptr;
@@ -1096,6 +1150,8 @@ void McpGameTools::walkTo(McpServer::Call& c) {
     pl->aiPush(AiQueue::aiGoToNpc(npc));
     } else {
     pl->aiPush(AiQueue::aiGoToPoint(*wp));
+    if(item!=nullptr)
+      pl->aiPush(AiQueue::aiGotoItem(*item));
     }
 
   struct State {
@@ -1103,13 +1159,19 @@ void McpGameTools::walkTo(McpServer::Call& c) {
     int32_t  hp       = 0;
     Vec3     lastPos;
     uint64_t lastMove = 0;
+    Vec3     itemPos;
+    bool     toItem   = false;
     };
   auto st = std::make_shared<State>();
   st->timeout  = uint64_t(std::clamp(c.num("timeout_ms", 120000), 1000.0, 600000.0));
   st->hp       = pl->attribute(ATR_HITPOINTS);
   st->lastPos  = pl->position();
   st->lastMove = Application::tickCount();
-  const std::string target = npc!=nullptr ? std::string(npc->displayName()) : wp->name;
+  st->toItem   = item!=nullptr;
+  if(item!=nullptr)
+    st->itemPos = item->position();
+  const std::string target = npc!=nullptr ? std::string(npc->displayName()) :
+                             item!=nullptr ? std::string(item->displayName()) : wp->name;
 
   c.pending = [this, st, target](McpServer::Call& c) {
     auto world = Gothic::inst().world();
@@ -1128,6 +1190,9 @@ void McpGameTools::walkTo(McpServer::Call& c) {
       return true;
       };
 
+    // go-to-item may keep the player shuffling on the spot after reaching it
+    if(st->toItem && dist2d(st->itemPos, pl->position())<100.f && std::abs(st->itemPos.y-pl->position().y)<250.f)
+      return finish("arrived", true);
     if(pl->isAiQueueEmpty())
       return finish("arrived", false);
     if(owner.dialogs.isActive())
@@ -1186,26 +1251,52 @@ void McpGameTools::listItems(McpServer::Call& c) {
   c.text(std::string_view(buf.GetString(), buf.GetSize()));
   }
 
+Item* McpGameTools::itemArg(McpServer::Call& c) {
+  auto world = Gothic::inst().world();
+  auto v     = c.arg("item");
+  if(world==nullptr || v==nullptr || !v->IsUint())
+    return nullptr;
+  return world->itmById(v->GetUint());
+  }
+
 void McpGameTools::takeItem(McpServer::Call& c) {
   auto world = Gothic::inst().world();
   auto pl    = Gothic::inst().player();
   if(world==nullptr || pl==nullptr)
     return c.error("no world: game is not running");
-  auto v  = c.arg("item");
-  auto it = (v!=nullptr && v->IsUint()) ? world->itmById(v->GetUint()) : nullptr;
+  auto it = itemArg(c);
   if(it==nullptr)
     return c.error("no such item");
   const float d = (it->position()-pl->position()).length();
   if(d>300.f)
-    return c.error(string_frm("item is ", int(d), " cm away; walk closer first (within 300 cm)"));
+    return c.error(string_frm("item is ", int(d), " cm away; walk_to it with 'item' first (within 300 cm)"));
 
   const size_t cls    = it->clsId();
   const size_t before = pl->inventory().itemCount(cls);
   const auto   name   = gameText(it->displayName());
-  if(!owner.player.interact(*it))
-    return c.error("the player can't take it now (busy, in combat mode, or not standing)");
-  const size_t after = pl->inventory().itemCount(cls);
-  c.text(string_frm("took ", name, ", now ", after, " in inventory (was ", before, ")"));
+  const auto   id     = world->itmId(&it->handle());
+  // right after moving the player is still busy for a moment: retry for a while
+  c.pending = [this, pl, cls, before, name, id](McpServer::Call& c) {
+    auto world = Gothic::inst().world();
+    if(world==nullptr || Gothic::inst().player()!=pl) {
+      c.error("world was unloaded");
+      return true;
+      }
+    auto it = world->itmById(id);
+    if(it==nullptr || it->clsId()!=cls) {
+      c.error("the item is gone");
+      return true;
+      }
+    if(owner.player.interact(*it)) {
+      c.text(string_frm("took ", name, ", now ", pl->inventory().itemCount(cls), " in inventory (was ", before, ")"));
+      return true;
+      }
+    if(Application::tickCount()-c.startTime>2000) {
+      c.error("the player can't take it now (busy, in combat mode, or not standing)");
+      return true;
+      }
+    return false;
+    };
   }
 
 void McpGameTools::useItem(McpServer::Call& c) {
@@ -1226,27 +1317,81 @@ void McpGameTools::useItem(McpServer::Call& c) {
         return it.isEquipped();
     return false;
     };
-  const size_t count   = pl->inventory().itemCount(cls);
-  const bool   wasEq   = equipped();
-  const int32_t hp     = pl->attribute(ATR_HITPOINTS);
-  const int32_t mana   = pl->attribute(ATR_MANA);
-  // like the inventory screen: using an equipped item takes it off
-  if(wasEq)
-    pl->unequipItem(cls); else
-    pl->useItem(cls);
+  if(pl->isDown())
+    return c.error("the player is down");
 
-  c.pending = [pl, cls, count, wasEq, hp, mana, equipped](McpServer::Call& c) {
+  bool needsHands = true;
+  bool isDoc      = false;
+  for(auto it = pl->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it) {
+    if(it->clsId()!=cls)
+      continue;
+    auto& h = it->handle();
+    if((uint32_t(h.main_flag) & (ITM_CAT_NF | ITM_CAT_FF | ITM_CAT_RUNE | ITM_CAT_ARMOR))!=0 ||
+       (uint32_t(h.flags) & (ITM_SHIELD | ITM_BELT | ITM_AMULET | ITM_RING))!=0)
+      needsHands = false;
+    isDoc = (uint32_t(h.main_flag) & ITM_CAT_DOCS)!=0;
+    break;
+    }
+
+  struct State {
+    size_t   count  = 0;
+    bool     wasEq  = false;
+    int32_t  hp     = 0;
+    int32_t  mana   = 0;
+    bool     used   = false;
+    bool     close  = false;
+    uint64_t usedAt = 0;
+    };
+  auto st   = std::make_shared<State>();
+  st->count = pl->inventory().itemCount(cls);
+  st->wasEq = equipped();
+  st->hp    = pl->attribute(ATR_HITPOINTS);
+  st->mana  = pl->attribute(ATR_MANA);
+
+  c.pending = [pl, cls, st, needsHands, isDoc, equipped](McpServer::Call& c) {
     if(Gothic::inst().player()!=pl) {
       c.error("world was unloaded");
       return true;
       }
+    const bool timeout = Application::tickCount()-c.startTime>6000;
+    if(!st->used) {
+      // like the inventory screen: put the weapon away, wait until standing; an equipped item is taken off
+      if(needsHands && pl->weaponState()!=WeaponState::NoWeapon) {
+        // start the put-away animation once; restarting it every frame never lets it finish
+        if(!st->close) {
+          pl->stopAnim("");
+          st->close = pl->closeWeapon(false);
+          }
+        }
+      else if(st->wasEq || !needsHands || pl->bodyStateMasked()==BS_STAND) {
+        if(st->wasEq)
+          pl->unequipItem(cls); else
+          pl->useItem(cls);
+        st->used   = true;
+        st->usedAt = Application::tickCount();
+        }
+      if(!st->used && timeout) {
+        c.error("the player can't use it now (busy, falling, or can't put the weapon away)");
+        return true;
+        }
+      return false;
+      }
+
     const size_t now  = pl->inventory().itemCount(cls);
     const bool   isEq = now>0 && equipped();
-    if(now!=count || isEq!=wasEq || Application::tickCount()-c.startTime>4000) {
-      c.text(string_frm("count ", count, " -> ", now, ", equipped ", wasEq ? "yes" : "no", " -> ", isEq ? "yes" : "no",
-                        ", hp ", hp, " -> ", pl->attribute(ATR_HITPOINTS), ", mana ", mana, " -> ", pl->attribute(ATR_MANA)));
-      return true;
+    if(now==st->count && isEq==st->wasEq && !timeout) {
+      // the item animation can't start while the put-away one is still blending out: try again
+      if(needsHands && !isDoc && !st->wasEq && pl->bodyStateMasked()==BS_STAND && Application::tickCount()-st->usedAt>300) {
+        pl->useItem(cls);
+        st->usedAt = Application::tickCount();
+        }
+      return false;
       }
-    return false;
+    string_frm msg("count ", st->count, " -> ", now, ", equipped ", st->wasEq ? "yes" : "no", " -> ", isEq ? "yes" : "no",
+                   ", hp ", st->hp, " -> ", pl->attribute(ATR_HITPOINTS), ", mana ", st->mana, " -> ", pl->attribute(ATR_MANA));
+    if(now==st->count && isEq==st->wasEq)
+      c.error(std::string("the item had no effect: ") + msg.c_str()); else
+      c.text(msg);
+    return true;
     };
   }

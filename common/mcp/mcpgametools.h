@@ -12,6 +12,7 @@
 class MainWindow;
 class GthFont;
 class Npc;
+class Item;
 class WayPoint;
 
 // Game-facing MCP tools. Enabled with the `-mcp [port]` command line option.
@@ -45,6 +46,7 @@ class McpGameTools final {
     void newGame     (McpServer::Call& c);
     void loadGame    (McpServer::Call& c);
     void saveGame    (McpServer::Call& c);
+    void pause       (McpServer::Call& c);
     void wait        (McpServer::Call& c);
     void readLog     (McpServer::Call& c);
     void findWaypoints(McpServer::Call& c);
@@ -58,12 +60,14 @@ class McpGameTools final {
     static std::string keyName(const Key& k);
     void keyEvent(const Key& k, bool down);
     Npc* npcArg  (McpServer::Call& c, std::string_view name);
+    Item* itemArg(McpServer::Call& c);
     auto targetWaypoint(McpServer::Call& c, std::string& err) -> const WayPoint*;
 
     void onMarvinPrint(std::string_view s);
     void onPrint      (std::string_view s);
     void onPrintScreen(std::string_view s, int x, int y, int time, const GthFont& font);
     void onStartLoading();
+    void updatePause();
 
     MainWindow&              owner;
     McpServer                server;
@@ -75,4 +79,7 @@ class McpGameTools final {
     bool                     shotDone   = false;
     uint32_t                 shotWidth  = 0;
     bool                     shotPng    = false;
+
+    bool                     holdPause  = false;
+    bool                     mcpPaused  = false;
   };
