@@ -285,12 +285,12 @@ McpGameTools::McpGameTools(MainWindow& owner, uint16_t port)
   const auto tools = CommandLine::inst().mcpTools();
   if(tools=="all")
     server.setMaxTier(McpServer::Tier::Cheat);
-  else if(tools=="assist")
-    server.setMaxTier(McpServer::Tier::Assist);
+  else if(tools=="inspect")
+    server.setMaxTier(McpServer::Tier::Inspect);
   else if(tools=="input")
     server.setMaxTier(McpServer::Tier::Input);
   else {
-    Log::e("MCP: unknown -mcp-tools \"", std::string(tools), "\" (expected all, assist or input); using input");
+    Log::e("MCP: unknown -mcp-tools \"", std::string(tools), "\" (expected input, inspect or all); using input");
     server.setMaxTier(McpServer::Tier::Input);
     }
   server.setCallLog("mcp-calls.jsonl");
@@ -341,7 +341,7 @@ void McpGameTools::pause(McpServer::Call& c) {
 void McpGameTools::setupTools() {
   using Tier = McpServer::Tier;
   // input: only what a human player has - the screen, keyboard and mouse (plus pause and call counts);
-  // assist: game rules are kept, but with full knowledge (radar, map, coordinates) and player actions done for the client;
+  // inspect: game rules are kept, but with full knowledge (radar, map, coordinates) and player actions done for the client;
   // cheat: beyond a player's means (console, Marvin mode) and engine internals (read_log)
   static const char* inputTools[] = {
     "game_status", "screenshot", "press_keys", "mouse_move", "pause", "wait", "call_stats",
@@ -356,7 +356,7 @@ void McpGameTools::setupTools() {
     for(auto i:cheatTools)
       if(name==i)
         return Tier::Cheat;
-    return Tier::Assist;
+    return Tier::Inspect;
     };
 
   auto add = [this, tierOf](const char* name, const char* desc, const char* schema, void (McpGameTools::*fn)(McpServer::Call&)) {

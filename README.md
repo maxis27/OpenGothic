@@ -197,7 +197,7 @@ Rendering distance is not customizable.
 | `-aa <number>`         | enable anti-aliasing (number = 1-2, 2 = most expensive AA)       |
 | `-window`              | windowed debugging mode (not to be used for playing)             |
 | `-mcp [port]`          | start a local MCP server for AI agents (127.0.0.1, default 7790) |
-| `-mcp-tools <set>`     | MCP tools offered: `all` (default), `assist` or `input`          |
+| `-mcp-tools <set>`     | MCP tools offered: `input`, `inspect` or `all` (default)         |
 
 ## MCP server
 `-mcp [port]` starts a [Model Context Protocol](https://modelcontextprotocol.io) server inside the game, so an AI agent can play and test it: read the game state, take screenshots, press keys and run console commands. It listens on `127.0.0.1` only and is off unless the option is given. Connect a client to `http://127.0.0.1:7790/mcp` (Streamable HTTP), for example:
@@ -206,7 +206,7 @@ claude mcp add --transport http opengothic http://127.0.0.1:7790/mcp
 ```
 Tools, by the `-mcp-tools` set that offers them:
 - `input` (only what a human player has: the screen, keyboard and mouse): `game_status`, `screenshot`, `press_keys`, `mouse_move`, `pause`, `wait`, `call_stats`. `pause` is not something a player has; it makes up for the agent's seconds-long reaction time and gives no knowledge of the world;
-- `assist` (game rules are kept, but with full knowledge: NPCs and items through walls, coordinates, the waypoint map; and player actions done for the agent): `get_player`, `list_npcs`, `get_inventory`, `list_items`, `list_mobs`, `find_waypoints`, `path_to`, `turn`, `new_game`, `load_game`, `save_game`, `walk_to`, `take_item`, `use_item`, `loot_npc`, `use_mob`, `take_from_mob`, `dialog`;
+- `inspect` (game rules are kept, but with full knowledge: NPCs and items through walls, coordinates, the waypoint map; and player actions done for the agent): `get_player`, `list_npcs`, `get_inventory`, `list_items`, `list_mobs`, `find_waypoints`, `path_to`, `turn`, `new_game`, `load_game`, `save_game`, `walk_to`, `take_item`, `use_item`, `loot_npc`, `use_mob`, `take_from_mob`, `dialog`;
 - `all` (adds what breaks the rules or shows engine internals): `console`, `read_log`. Below `all`, Marvin mode (the MARVIN cheat code, on by default in debug builds) is kept off.
 
 Tools outside the chosen set are not listed and calls to them fail. Every finished call is appended to `mcp-calls.jsonl` in the working directory (time, tool, arguments, duration, error flag, result text cut to 2000 characters), and `call_stats` returns the number of calls of each tool since the game started.

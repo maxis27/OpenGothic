@@ -191,7 +191,7 @@ void McpServer::addTool(Tool t) {
 auto McpServer::tierName(Tier t) -> const char* {
   switch(t) {
     case Tier::Input: return "input";
-    case Tier::Assist: return "assist";
+    case Tier::Inspect: return "inspect";
     case Tier::Cheat: return "all";
     }
   return "all";

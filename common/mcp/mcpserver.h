@@ -64,12 +64,12 @@ class McpServer final {
       };
 
     // What a tool lets the client do. -mcp-tools picks the highest tier that is offered:
-    // Input - what a human player has (screen, keys, mouse); Assist - game rules kept, but with full knowledge
+    // Input - what a human player has (screen, keys, mouse); Inspect - game rules kept, but with full knowledge
     // (radar, map) and player actions done for the client (walk, take, talk);
     // Cheat - anything beyond a player's means (console).
     enum class Tier : uint8_t {
       Input,
-      Assist,
+      Inspect,
       Cheat,
       };
 
@@ -77,7 +77,7 @@ class McpServer final {
       std::string                name;
       std::string                description;
       std::string                inputSchema; // JSON object
-      Tier                       tier = Tier::Assist;
+      Tier                       tier = Tier::Inspect;
       std::function<void(Call&)> run;
       };
 
