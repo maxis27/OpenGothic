@@ -1321,6 +1321,7 @@ void McpGameTools::useItem(McpServer::Call& c) {
     return c.error("the player is down");
 
   bool needsHands = true;
+  bool isDoc      = false;
   for(auto it = pl->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it) {
     if(it->clsId()!=cls)
       continue;
@@ -1328,16 +1329,18 @@ void McpGameTools::useItem(McpServer::Call& c) {
     if((uint32_t(h.main_flag) & (ITM_CAT_NF | ITM_CAT_FF | ITM_CAT_RUNE | ITM_CAT_ARMOR))!=0 ||
        (uint32_t(h.flags) & (ITM_SHIELD | ITM_BELT | ITM_AMULET | ITM_RING))!=0)
       needsHands = false;
+    isDoc = (uint32_t(h.main_flag) & ITM_CAT_DOCS)!=0;
     break;
     }
 
   struct State {
-    size_t  count = 0;
-    bool    wasEq = false;
-    int32_t hp    = 0;
-    int32_t mana  = 0;
-    bool    used  = false;
-    bool    close = false;
+    size_t   count  = 0;
+    bool     wasEq  = false;
+    int32_t  hp     = 0;
+    int32_t  mana   = 0;
+    bool     used   = false;
+    bool     close  = false;
+    uint64_t usedAt = 0;
     };
   auto st   = std::make_shared<State>();
   st->count = pl->inventory().itemCount(cls);
@@ -1345,7 +1348,7 @@ void McpGameTools::useItem(McpServer::Call& c) {
   st->hp    = pl->attribute(ATR_HITPOINTS);
   st->mana  = pl->attribute(ATR_MANA);
 
-  c.pending = [pl, cls, st, needsHands, equipped](McpServer::Call& c) {
+  c.pending = [pl, cls, st, needsHands, isDoc, equipped](McpServer::Call& c) {
     if(Gothic::inst().player()!=pl) {
       c.error("world was unloaded");
       return true;
@@ -1364,7 +1367,8 @@ void McpGameTools::useItem(McpServer::Call& c) {
         if(st->wasEq)
           pl->unequipItem(cls); else
           pl->useItem(cls);
-        st->used = true;
+        st->used   = true;
+        st->usedAt = Application::tickCount();
         }
       if(!st->used && timeout) {
         c.error("the player can't use it now (busy, falling, or can't put the weapon away)");
@@ -1375,8 +1379,14 @@ void McpGameTools::useItem(McpServer::Call& c) {
 
     const size_t now  = pl->inventory().itemCount(cls);
     const bool   isEq = now>0 && equipped();
-    if(now==st->count && isEq==st->wasEq && !timeout)
+    if(now==st->count && isEq==st->wasEq && !timeout) {
+      // the item animation can't start while the put-away one is still blending out: try again
+      if(needsHands && !isDoc && !st->wasEq && pl->bodyStateMasked()==BS_STAND && Application::tickCount()-st->usedAt>300) {
+        pl->useItem(cls);
+        st->usedAt = Application::tickCount();
+        }
       return false;
+      }
     string_frm msg("count ", st->count, " -> ", now, ", equipped ", st->wasEq ? "yes" : "no", " -> ", isEq ? "yes" : "no",
                    ", hp ", st->hp, " -> ", pl->attribute(ATR_HITPOINTS), ", mana ", st->mana, " -> ", pl->attribute(ATR_MANA));
     if(now==st->count && isEq==st->wasEq)
