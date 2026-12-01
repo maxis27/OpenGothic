@@ -89,6 +89,13 @@ class McpGameTools final {
     std::string              marvinOut;
     std::deque<std::string>  messages;
     uint64_t                 messageSeq = 0;
+    // messages still on screen, for -mcp-tools input; pos is the screen slot of a PrintScreen (-1: Print)
+    struct Shown {
+      std::string text;
+      uint64_t    until = 0;
+      int         x = -1, y = -1;
+      };
+    std::deque<Shown>        shown;
 
     McpServer::Call*         shotCall   = nullptr;
     bool                     shotDone   = false;

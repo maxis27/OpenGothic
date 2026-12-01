@@ -395,6 +395,7 @@ McpGameTools::~McpGameTools() {
 
 void McpGameTools::onStartLoading() {
   messages.clear();
+  shown.clear();
   }
 
 void McpGameTools::tick() {
@@ -435,9 +436,6 @@ void McpGameTools::setupTools() {
   static const char* inputTools[] = {
     "screenshot", "press_keys", "mouse_move", "pause", "wait", "lower_tools",
     };
-  static const char* inspectTools[] = {
-    "game_status",
-    };
   static const char* allTools[] = {
     "console",
     };
@@ -445,9 +443,6 @@ void McpGameTools::setupTools() {
     for(auto i:inputTools)
       if(name==i)
         return Tier::Input;
-    for(auto i:inspectTools)
-      if(name==i)
-        return Tier::Inspect;
     for(auto i:allTools)
       if(name==i)
         return Tier::All;
@@ -468,7 +463,8 @@ void McpGameTools::setupTools() {
 
   add("game_status",
       "Game state: menu/loading/video/in_game, open UI (main menu, dialog with its choices, inventory, document), "
-      "world name, game time, FPS and recent on-screen messages.",
+      "world name, game time, FPS and recent on-screen messages. With the tool set assist it reports only what is "
+      "on screen now: no world name or game time (the log screen shows the time) and only messages still displayed.",
       noArgs, &McpGameTools::gameStatus);
   add("get_player",
       "Player character: position, rotation, attributes, experience, weapon mode, body state, focused object.",
@@ -670,7 +666,10 @@ void McpGameTools::gameStatus(McpServer::Call& c) {
   w.Key("window");
   w.StartArray(); w.Int(owner.w()); w.Int(owner.h()); w.EndArray();
 
-  if(auto world = g.world()) {
+  // below inspect: only what is on screen now - no clock (it shows in the log screen), no world file name,
+  // and only messages still displayed
+  const bool screenOnly = server.tier()<McpServer::Tier::Inspect;
+  if(auto world = g.world(); world!=nullptr && !screenOnly) {
     const auto t = world->time();
     w.Key("world"); writeStr(w, world->name());
     w.Key("day");   w.Int64(t.day());
@@ -689,8 +688,15 @@ void McpGameTools::gameStatus(McpServer::Call& c) {
 
   w.Key("messages");
   w.StartArray();
-  for(auto& m:messages)
-    writeStr(w, m);
+  if(screenOnly) {
+    const uint64_t now = Application::tickCount();
+    shown.erase(std::remove_if(shown.begin(), shown.end(), [now](const Shown& m){ return m.until<=now; }), shown.end());
+    for(auto& m:shown)
+      writeStr(w, m.text);
+    } else {
+    for(auto& m:messages)
+      writeStr(w, m);
+    }
   w.EndArray();
   w.EndObject();
   c.text(std::string_view(buf.GetString(), buf.GetSize()));
@@ -977,10 +983,31 @@ void McpGameTools::onPrint(std::string_view s) {
   messages.emplace_back(s);
   if(messages.size()>MaxMessages)
     messages.pop_front();
+
+  // DialogMenu keeps the last 3 Print lines and scrolls one out every 1.5 s
+  if(s.empty())
+    return;
+  size_t prints = 0;
+  for(auto i=shown.rbegin(); i!=shown.rend();) {
+    if(i->x<0 && ++prints>=3) {
+      i = decltype(i)(shown.erase(std::next(i).base()));
+      continue;
+      }
+    ++i;
+    }
+  shown.push_back(Shown{std::string(s), Application::tickCount()+4500});
   }
 
-void McpGameTools::onPrintScreen(std::string_view s, int, int, int, const GthFont&) {
-  onPrint(s);
+void McpGameTools::onPrintScreen(std::string_view s, int x, int y, int time, const GthFont&) {
+  messageSeq++;
+  messages.emplace_back(s);
+  if(messages.size()>MaxMessages)
+    messages.pop_front();
+
+  // DialogMenu replaces a PrintScreen at the same position and shows it for 'time' seconds
+  if(x>=0 && y>=0)
+    shown.erase(std::remove_if(shown.begin(), shown.end(), [&](const Shown& m){ return m.x==x && m.y==y; }), shown.end());
+  shown.push_back(Shown{std::string(s), Application::tickCount()+uint64_t(std::max(time, 0))*1000, std::max(x, 0), std::max(y, 0)});
   }
 
 std::string McpGameTools::keyName(const Key& k) {
