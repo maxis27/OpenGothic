@@ -630,11 +630,6 @@ void McpGameTools::setupTools() {
       "to drink or eat. Returns an error when the item had no effect.",
       R"({"type":"object","properties":{"instance":{"type":"string","description":"e.g. ItPo_Health_01"}},"required":["instance"]})",
       &McpGameTools::useItem);
-  add("lower_tools",
-      "Lowers the tool set for the rest of the game run, e.g. from all to inspect after setting up a test with the "
-      "console; it can't be raised again. Sets: input < assist < inspect < all. List the tools again afterwards.",
-      R"({"type":"object","properties":{"set":{"type":"string","enum":["input","assist","inspect"]}},"required":["set"]})",
-      &McpGameTools::lowerTools);
   }
 
 void McpGameTools::gameStatus(McpServer::Call& c) {
@@ -1264,30 +1259,6 @@ void McpGameTools::wait(McpServer::Call& c) {
       c.text("timed out waiting for " + until);
     return true;
     };
-  }
-
-void McpGameTools::lowerTools(McpServer::Call& c) {
-  using Tier = McpServer::Tier;
-  const auto name = c.str("set");
-  Tier       t    = Tier::All;
-  if(name=="input")
-    t = Tier::Input;
-  else if(name=="assist")
-    t = Tier::Assist;
-  else if(name=="inspect")
-    t = Tier::Inspect;
-  else
-    return c.error("'set' must be input, assist or inspect");
-  const Tier cur = server.tier();
-  if(t>cur)
-    return c.error(std::string("the tool set can only be lowered; it is ") + McpServer::tierName(cur));
-  if(t==cur)
-    return c.text(std::string("the tool set already is ") + McpServer::tierName(cur));
-  server.setMaxTier(t);
-  if(t!=Tier::All && Gothic::inst().isMarvinEnabled())
-    Gothic::inst().setMarvinEnabled(false);
-  c.text(std::string("tool set lowered from ") + McpServer::tierName(cur) + " to " + McpServer::tierName(t) +
-         " for the rest of this run; list the tools again");
   }
 
 // collects waypoints through the nearest-point search: a filter that rejects every point sees all of them

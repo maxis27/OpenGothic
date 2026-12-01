@@ -96,7 +96,6 @@ class McpServer final {
 
     void addTool(Tool t);
     // before start(): tools above this tier are left out of tools/list and refused
-    // the tier can be lowered while running (lower_tools), never raised
     void setMaxTier(Tier t) { maxTier.store(t); }
     Tier tier() const { return maxTier.load(); }
     // before start(): append every finished call to this JSON Lines file
