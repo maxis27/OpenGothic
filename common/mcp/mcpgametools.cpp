@@ -337,10 +337,10 @@ void McpGameTools::pause(McpServer::Call& c) {
 
 void McpGameTools::setupTools() {
   using Tier = McpServer::Tier;
-  // input: what a player sees on screen or does with keys and menus; cheat: beyond a player's means
+  // input: only what a human player has - the screen and the keyboard/mouse (plus pause and call counts);
+  // fair: game state readouts and player actions done for the client; cheat: beyond a player's means
   static const char* inputTools[] = {
-    "game_status", "get_player", "list_npcs", "get_inventory", "screenshot", "press_keys", "turn",
-    "new_game", "pause", "wait", "find_waypoints", "path_to", "list_items", "list_mobs", "read_log", "call_stats",
+    "game_status", "screenshot", "press_keys", "turn", "pause", "wait", "call_stats",
     };
   static const char* cheatTools[] = {
     "console",
