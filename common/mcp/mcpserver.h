@@ -64,6 +64,8 @@ class McpServer final {
         std::vector<Content> content;
         bool                 isError  = false;
         bool                 done     = false; // main thread
+        bool                 running  = false; // main thread: inside run() or pending(); a modal game loop there polls again
+        bool                 detached = false; // main thread: answered early (modal game loop); later output is dropped
         bool                 finished = false; // guarded by McpServer::sync
 
       friend class McpServer;
@@ -139,6 +141,7 @@ class McpServer final {
 
     std::vector<Tool>                  tools;
     std::atomic<Tier>                  maxTier{Tier::All};
+    int                                pollDepth = 0; // main thread
     std::string                        callLogPath;
     FILE*                              callLog = nullptr;
     std::vector<Connection>            connections;

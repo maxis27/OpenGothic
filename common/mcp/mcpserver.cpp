@@ -143,12 +143,16 @@ bool McpServer::Call::flag(std::string_view name, bool def) const {
   }
 
 void McpServer::Call::text(std::string_view s) {
+  if(detached)
+    return;
   Content c;
   c.data = std::string(s);
   content.push_back(std::move(c));
   }
 
 void McpServer::Call::image(const std::vector<uint8_t>& data, std::string_view mimeType) {
+  if(detached)
+    return;
   Content c;
   c.isImage  = true;
   c.data     = base64(data);
@@ -157,6 +161,8 @@ void McpServer::Call::image(const std::vector<uint8_t>& data, std::string_view m
   }
 
 void McpServer::Call::error(std::string_view s) {
+  if(detached)
+    return;
   isError = true;
   text(s);
   }
@@ -260,8 +266,44 @@ void McpServer::poll() {
   if(active.empty())
     return;
 
-  const uint64_t now = Application::tickCount();
-  for(auto& c:active) {
+  struct Depth {
+    int& d;
+    explicit Depth(int& d):d(d) { ++d; }
+    ~Depth() { --d; }
+    } depth{pollDepth};
+
+  if(pollDepth>1) {
+    // polled from inside a running call: the game entered a modal loop (a dialog waiting for input).
+    // Answer the running calls now, so the client can send the input the dialog waits for.
+    bool notify = false;
+    for(auto& c:active) {
+      if(!c->running || c->detached)
+        continue;
+      c->text("the game opened a modal window during this call (e.g. the save name dialog) and waits for input; "
+              "the call goes on in the background");
+      finishCall(*c, Application::tickCount());
+      c->detached = true;
+      std::lock_guard<std::mutex> guard(sync);
+      c->finished = true;
+      notify      = true;
+      }
+    if(notify)
+      cv.notify_all();
+    }
+
+  // a tool can enter a modal game loop (e.g. Return on a save slot opens the save-name dialog),
+  // which renders and so polls again from inside the call: iterate over a copy, because the
+  // nested poll may finish and erase calls, and skip calls that are still running further up
+  const auto     calls = active;
+  const uint64_t now   = Application::tickCount();
+  for(auto& c:calls) {
+    if(c->running || c->done)
+      continue;
+    struct Running {
+      Call& c;
+      explicit Running(Call& c):c(c) { c.running = true; }
+      ~Running() { c.running = false; }
+      } running{*c};
     if(c->startTime==0) {
       c->startTime = now;
       auto t = std::find_if(tools.begin(), tools.end(), [&](const Tool& t){ return t.name==c->tool; });
@@ -284,14 +326,16 @@ void McpServer::poll() {
         }
       if(c->pending==nullptr) {
         c->done = true;
-        finishCall(*c, now);
+        if(!c->detached)
+          finishCall(*c, now);
         }
       continue;
       }
     if(c->pending!=nullptr && c->pending(*c)) {
       c->pending = nullptr;
       c->done    = true;
-      finishCall(*c, now);
+      if(!c->detached)
+        finishCall(*c, now);
       }
     }
 
