@@ -81,6 +81,7 @@ class McpGameTools final {
     Marvin                   marvin;
     std::string              marvinOut;
     std::deque<std::string>  messages;
+    uint64_t                 messageSeq = 0;
 
     McpServer::Call*         shotCall   = nullptr;
     bool                     shotDone   = false;
