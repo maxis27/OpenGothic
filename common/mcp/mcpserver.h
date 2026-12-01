@@ -22,6 +22,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -31,6 +32,11 @@
 // Listens on 127.0.0.1 only. The network thread parses requests; tool calls run on the main thread in poll().
 class McpServer final {
   public:
+    // thrown by a tool to refuse the call with this message (reported as a tool error)
+    struct Refusal : std::runtime_error {
+      using std::runtime_error::runtime_error;
+      };
+
     class Call {
       public:
         auto  arg (std::string_view name) const -> const rapidjson::Value*;
@@ -63,12 +69,14 @@ class McpServer final {
       friend class McpServer;
       };
 
-    // What a tool lets the client do. -mcp-tools picks the highest tier that is offered:
-    // Input - what a human player has (screen, keys, mouse); Inspect - game rules kept, but with full knowledge
-    // (radar, map) and player actions done for the client (walk, take, talk);
-    // All - adds what is beyond a player's means (console, Marvin mode) and engine internals (read_log).
+    // What a tool lets the client do. -mcp-tools picks the highest tier that is offered (input < assist < inspect < all):
+    // Input   - what a human player has: the screen, keyboard and mouse;
+    // Assist  - player actions done for the client (walk, take, talk), knowing only what the player can see;
+    // Inspect - game rules kept, but with full knowledge (NPCs through walls, coordinates, waypoint map, game state);
+    // All     - adds what the game itself offers beyond normal play: the console and Marvin mode.
     enum class Tier : uint8_t {
       Input,
+      Assist,
       Inspect,
       All,
       };
@@ -81,20 +89,14 @@ class McpServer final {
       std::function<void(Call&)> run;
       };
 
-    struct ToolStats {
-      std::string name;
-      uint32_t    calls  = 0;
-      uint32_t    errors = 0;
-      uint64_t    timeMs = 0;
-      };
-
     explicit McpServer(uint16_t port);
     ~McpServer();
 
     void addTool(Tool t);
     // before start(): tools above this tier are left out of tools/list and refused
-    void setMaxTier(Tier t) { maxTier = t; }
-    Tier tier() const { return maxTier; }
+    // the tier can be lowered while running (lower_tools), never raised
+    void setMaxTier(Tier t) { maxTier.store(t); }
+    Tier tier() const { return maxTier.load(); }
     // before start(): append every finished call to this JSON Lines file
     void setCallLog(std::string path) { callLogPath = std::move(path); }
     bool start();
@@ -104,13 +106,8 @@ class McpServer final {
     // main thread: a tool call is running over several frames
     bool     hasPending() const { return !active.empty(); }
 
-    // main thread: calls finished since the game started, in order of first use
-    auto callStats() const -> const std::vector<ToolStats>& { return stats; }
-
     static auto tierName(Tier t) -> const char*;
 
-    static void pushLog(std::string_view line);
-    static auto logTail(size_t count, std::string_view filter) -> std::vector<std::string>;
 
   private:
     struct Request {
@@ -127,7 +124,7 @@ class McpServer final {
     std::string handleRpc(const rapidjson::Value& msg);
     void        callTool(const std::string& name, const rapidjson::Value* args, rapidjson::Value& result, rapidjson::Document::AllocatorType& a);
     std::string toolsListJson() const;
-    bool        isOffered(const Tool& t) const { return t.tier<=maxTier; }
+    bool        isOffered(const Tool& t) const { return t.tier<=maxTier.load(); }
     void        finishCall(const Call& c, uint64_t now);
 
     struct Connection {
@@ -141,10 +138,9 @@ class McpServer final {
     std::atomic_bool                   stop{false};
 
     std::vector<Tool>                  tools;
-    Tier                               maxTier = Tier::All;
+    std::atomic<Tier>                  maxTier{Tier::All};
     std::string                        callLogPath;
     FILE*                              callLog = nullptr;
-    std::vector<ToolStats>             stats;
     std::vector<Connection>            connections;
 
     std::mutex                         sync;

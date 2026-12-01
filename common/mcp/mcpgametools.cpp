@@ -13,6 +13,8 @@
 #include <cmath>
 
 #include "world/objects/npc.h"
+#include "physics/dynamicworld.h"
+#include "camera.h"
 #include "world/objects/item.h"
 #include "world/objects/interactive.h"
 #include "world/world.h"
@@ -259,6 +261,59 @@ static void writeVec(JsonWriter& w, const Vec3& v) {
   w.EndArray();
   }
 
+// what the player can see: within sight range, on screen, and no wall between the player's eyes and the point
+static constexpr float SightRange = 4000.f;
+
+static bool canSeePoint(const Npc& pl, const Vec3& p, float stopShort) {
+  auto world  = Gothic::inst().world();
+  auto camera = Gothic::inst().camera();
+  if(world==nullptr || camera==nullptr)
+    return false;
+  if((p-pl.position()).length()>SightRange)
+    return false;
+  // project without the perspective divide first: a point behind the camera has w<=0,
+  // and dividing by it would flip x, y and z and put the point back on screen
+  Vec4 sp(p.x, p.y, p.z, 1.f);
+  camera->viewProj().project(sp);
+  if(sp.w<=0.f)
+    return false;
+  if(std::abs(sp.x/sp.w)>1.f || std::abs(sp.y/sp.w)>1.f || sp.z<0.f)
+    return false;
+  // stop short of the target: its own collision mesh (chest, door) would block the ray
+  const Vec3  eye = pl.mapHeadBone();
+  const Vec3  d   = p-eye;
+  const float len = d.length();
+  if(len<=stopShort)
+    return true;
+  return !world->physic()->ray(eye, eye + d*((len-stopShort)/len)).hasCol;
+  }
+
+static bool canSee(const Npc& pl, const Npc& npc) {
+  if(&pl==&npc)
+    return true;
+  if(canSeePoint(pl, npc.centerPosition(), 30.f))
+    return true;
+  return canSeePoint(pl, npc.mapHeadBone(), 10.f);
+  }
+
+static bool canSee(const Npc& pl, const Item& it) {
+  return canSeePoint(pl, it.midPosition(), 10.f);
+  }
+
+static bool canSee(const Npc& pl, const Interactive& m) {
+  if(pl.interactive()==&m)
+    return true;
+  return canSeePoint(pl, m.position()+Vec3(0, 60, 0), 80.f);
+  }
+
+// angle from the player's facing to the point; positive is to the left, as turn 'degrees'
+static int bearing(const Npc& pl, const Vec3& p) {
+  const Vec3 d = p-pl.position();
+  // the same angle as Npc::setDirection(Vec3)
+  const float dir = (d.x!=0.f || d.z!=0.f) ? 180.f*std::atan2(d.z, d.x)/float(M_PI) : pl.rotation();
+  return int(std::lround(std::remainder(dir-pl.rotation(), 360.f)));
+  }
+
 static void writeNpcBase(JsonWriter& w, World& world, Npc& npc) {
   w.Key("name");      writeStr(w, npc.displayName());
   w.Key("instance");  writeStr(w, symbolName(world, npc.instanceSymbol()));
@@ -275,6 +330,41 @@ static void writeNpcBase(JsonWriter& w, World& world, Npc& npc) {
   w.Key("unconscious"); w.Bool(npc.isUnconscious());
   }
 
+// an NPC as the player sees it: no internal names, exact health, level, guild or AI state
+static void writeNpcSeen(JsonWriter& w, const Npc& pl, Npc& npc, bool focused) {
+  w.Key("name");      writeStr(w, npc.displayName());
+  w.Key("bearing");   w.Int(bearing(pl, npc.position()));
+  w.Key("weapon");    writeStr(w, weaponStateName(npc.weaponState()));
+  w.Key("dead");      w.Bool(npc.isDead());
+  w.Key("unconscious"); w.Bool(npc.isUnconscious());
+  if(focused) {
+    // the health bar of the focused NPC
+    const int hpMax = std::max(1, npc.attribute(ATR_HITPOINTSMAX));
+    w.Key("healthPercent"); w.Int(std::clamp(100*npc.attribute(ATR_HITPOINTS)/hpMax, 0, 100));
+    }
+  }
+
+bool McpGameTools::knowsMap() const {
+  if(!sightOnly())
+    return true;
+  auto world = Gothic::inst().world();
+  auto pl    = Gothic::inst().player();
+  if(world==nullptr || pl==nullptr)
+    return false;
+  for(auto it = pl->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it) {
+    const auto name = symbolName(*world, it->clsId());
+    if(icontains(name, "ITWR") && icontains(name, "MAP"))
+      return true;
+    }
+  return false;
+  }
+
+void McpGameTools::needMap(std::string_view what) const {
+  if(!knowsMap())
+    throw McpServer::Refusal(std::string(what) + " needs a map in the inventory with the tool set " +
+                             McpServer::tierName(server.tier()) + " (the player knows only what they can see)");
+  }
+
 McpGameTools::McpGameTools(MainWindow& owner, uint16_t port)
   :owner(owner), server(port) {
   marvin.print.bind(this, &McpGameTools::onMarvinPrint);
@@ -287,10 +377,12 @@ McpGameTools::McpGameTools(MainWindow& owner, uint16_t port)
     server.setMaxTier(McpServer::Tier::All);
   else if(tools=="inspect")
     server.setMaxTier(McpServer::Tier::Inspect);
+  else if(tools=="assist")
+    server.setMaxTier(McpServer::Tier::Assist);
   else if(tools=="input")
     server.setMaxTier(McpServer::Tier::Input);
   else {
-    Log::e("MCP: unknown -mcp-tools \"", std::string(tools), "\" (expected input, inspect or all); using input");
+    Log::e("MCP: unknown -mcp-tools \"", std::string(tools), "\" (expected input, assist, inspect or all); using input");
     server.setMaxTier(McpServer::Tier::Input);
     }
   server.setCallLog("mcp-calls.jsonl");
@@ -307,6 +399,7 @@ McpGameTools::~McpGameTools() {
 
 void McpGameTools::onStartLoading() {
   messages.clear();
+  shown.clear();
   }
 
 void McpGameTools::tick() {
@@ -341,13 +434,14 @@ void McpGameTools::pause(McpServer::Call& c) {
 void McpGameTools::setupTools() {
   using Tier = McpServer::Tier;
   // input: only what a human player has - the screen, keyboard and mouse (plus pause and call counts);
-  // inspect: game rules are kept, but with full knowledge (radar, map, coordinates) and player actions done for the client;
-  // all: beyond a player's means (console, Marvin mode) and engine internals (read_log)
+  // assist: player actions done for the client, knowing only what the player can see (the rest of the tools);
+  // inspect: game rules are kept, but with full knowledge (NPCs through walls, coordinates, waypoints, game state);
+  // all: what the game itself offers beyond normal play (console, Marvin mode)
   static const char* inputTools[] = {
-    "screenshot", "press_keys", "mouse_move", "pause", "wait", "call_stats",
+    "screenshot", "press_keys", "mouse_move", "pause", "wait",
     };
   static const char* allTools[] = {
-    "console", "read_log",
+    "console",
     };
   auto tierOf = [](std::string_view name) {
     for(auto i:inputTools)
@@ -356,7 +450,7 @@ void McpGameTools::setupTools() {
     for(auto i:allTools)
       if(name==i)
         return Tier::All;
-    return Tier::Inspect;
+    return Tier::Assist;
     };
 
   auto add = [this, tierOf](const char* name, const char* desc, const char* schema, void (McpGameTools::*fn)(McpServer::Call&)) {
@@ -373,7 +467,8 @@ void McpGameTools::setupTools() {
 
   add("game_status",
       "Game state: menu/loading/video/in_game, open UI (main menu, dialog with its choices, inventory, document), "
-      "world name, game time, FPS and recent on-screen messages.",
+      "world name, game time, FPS and recent on-screen messages. With the tool set assist it reports only what is "
+      "on screen now: the day and time only while the log screen is open, and only messages still displayed.",
       noArgs, &McpGameTools::gameStatus);
   add("get_player",
       "Player character: position, rotation, attributes, experience, weapon mode, body state, focused object.",
@@ -535,17 +630,11 @@ void McpGameTools::setupTools() {
       "to drink or eat. Returns an error when the item had no effect.",
       R"({"type":"object","properties":{"instance":{"type":"string","description":"e.g. ItPo_Health_01"}},"required":["instance"]})",
       &McpGameTools::useItem);
-  add("read_log",
-      "Last lines of the game log (log.txt).",
-      R"({"type":"object","properties":{)"
-      R"("lines":{"type":"integer","description":"Default 50, max 1000"},)"
-      R"("filter":{"type":"string","description":"Only lines containing this text"}}})",
-      &McpGameTools::readLog);
-  add("call_stats",
-      "How many times each MCP tool was called since the game started, with error counts and time spent; "
-      "for test reports. The call in progress is not counted. Every call is also logged to mcp-calls.jsonl.",
-      noArgs,
-      &McpGameTools::callStats);
+  add("lower_tools",
+      "Lowers the tool set for the rest of the game run, e.g. from all to inspect after setting up a test with the "
+      "console; it can't be raised again. Sets: input < assist < inspect < all. List the tools again afterwards.",
+      R"({"type":"object","properties":{"set":{"type":"string","enum":["input","assist","inspect"]}},"required":["set"]})",
+      &McpGameTools::lowerTools);
   }
 
 void McpGameTools::gameStatus(McpServer::Call& c) {
@@ -581,9 +670,14 @@ void McpGameTools::gameStatus(McpServer::Call& c) {
   w.Key("window");
   w.StartArray(); w.Int(owner.w()); w.Int(owner.h()); w.EndArray();
 
+  // below inspect: only what the player knows now - the world they are in, the day and time only while
+  // the log screen shows them, and only messages still displayed
+  const bool screenOnly = server.tier()<McpServer::Tier::Inspect;
   if(auto world = g.world()) {
-    const auto t = world->time();
     w.Key("world"); writeStr(w, world->name());
+    }
+  if(auto world = g.world(); world!=nullptr && (!screenOnly || owner.rootMenu.showsGameTime())) {
+    const auto t = world->time();
     w.Key("day");   w.Int64(t.day());
     w.Key("time");  writeStr(w, string_frm(int(t.hour()), ":", (t.minute()<10 ? "0" : ""), int(t.minute())));
     }
@@ -600,8 +694,15 @@ void McpGameTools::gameStatus(McpServer::Call& c) {
 
   w.Key("messages");
   w.StartArray();
-  for(auto& m:messages)
-    writeStr(w, m);
+  if(screenOnly) {
+    const uint64_t now = Application::tickCount();
+    shown.erase(std::remove_if(shown.begin(), shown.end(), [now](const Shown& m){ return m.until<=now; }), shown.end());
+    for(auto& m:shown)
+      writeStr(w, m.text);
+    } else {
+    for(auto& m:messages)
+      writeStr(w, m);
+    }
   w.EndArray();
   w.EndObject();
   c.text(std::string_view(buf.GetString(), buf.GetSize()));
@@ -613,10 +714,29 @@ void McpGameTools::getPlayer(McpServer::Call& c) {
   if(world==nullptr || pl==nullptr)
     return c.error("no player: game is not running");
 
+  const bool sight = sightOnly();
+  const bool map   = knowsMap();
+
   rapidjson::StringBuffer buf;
   JsonWriter              w(buf);
   w.StartObject();
-  writeNpcBase(w, *world, *pl);
+  if(!sight) {
+    writeNpcBase(w, *world, *pl);
+    } else {
+    // the character screen: no coordinates or compass without a map
+    w.Key("name");      writeStr(w, pl->displayName());
+    if(map) {
+      w.Key("position"); writeVec(w, pl->position());
+      w.Key("rotation"); w.Int(int(std::lround(std::remainder(pl->rotation(), 360.f))));
+      }
+    w.Key("hp");        w.Int(pl->attribute(ATR_HITPOINTS));
+    w.Key("hpMax");     w.Int(pl->attribute(ATR_HITPOINTSMAX));
+    w.Key("level");     w.Int(pl->level());
+    w.Key("weapon");    writeStr(w, weaponStateName(pl->weaponState()));
+    w.Key("bodyState"); writeStr(w, bodyStateNames[uint32_t(pl->bodyState()) & 0x1F]);
+    w.Key("dead");      w.Bool(pl->isDead());
+    w.Key("unconscious"); w.Bool(pl->isUnconscious());
+    }
   w.Key("mana");      w.Int(pl->attribute(ATR_MANA));
   w.Key("manaMax");   w.Int(pl->attribute(ATR_MANAMAX));
   w.Key("strength");  w.Int(pl->attribute(ATR_STRENGTH));
@@ -627,8 +747,13 @@ void McpGameTools::getPlayer(McpServer::Call& c) {
     w.Key("lp");      w.Int(h->lp);
     }
   w.Key("gold"); w.Uint64(pl->inventory().goldCount());
-  w.Key("world"); writeStr(w, world->name());
-  if(auto wp = world->findWayPoint(pl->position())) {
+  if(!sight) {
+    w.Key("world"); writeStr(w, world->name());
+    }
+  if(sight) {
+    w.Key("hasMap"); w.Bool(map);
+    }
+  if(auto wp = map ? world->findWayPoint(pl->position()) : nullptr) {
     w.Key("nearestWaypoint"); writeStr(w, wp->name);
     w.Key("nearestWaypointDistance"); w.Int(int(std::lround((wp->position()-pl->position()).length())));
     }
@@ -664,6 +789,7 @@ void McpGameTools::listNpcs(McpServer::Call& c) {
   if(world==nullptr || pl==nullptr)
     return c.error("no world: game is not running");
 
+  const bool   sight  = sightOnly();
   const float  radius = float(c.num("radius", 3000));
   const auto   filter = c.str("name");
   const size_t limit  = size_t(std::max(1.0, c.num("limit", 30)));
@@ -676,6 +802,8 @@ void McpGameTools::listNpcs(McpServer::Call& c) {
       continue;
     const float dist = (npc->position()-at).length();
     if(dist>radius)
+      continue;
+    if(sight && !canSee(*pl, *npc))
       continue;
     if(!filter.empty() && !icontains(npc->displayName(), filter) &&
        !icontains(symbolName(*world, npc->instanceSymbol()), filter))
@@ -694,7 +822,9 @@ void McpGameTools::listNpcs(McpServer::Call& c) {
     w.StartObject();
     w.Key("id");       w.Uint(id);
     w.Key("distance"); w.Int(int(std::lround(dist)));
-    writeNpcBase(w, *world, *npc);
+    if(sight)
+      writeNpcSeen(w, *pl, *npc, owner.player.focus().npc==npc); else
+      writeNpcBase(w, *world, *npc);
     w.EndObject();
     }
   w.EndArray();
@@ -710,11 +840,19 @@ Npc* McpGameTools::npcArg(McpServer::Call& c, std::string_view name) {
     return Gothic::inst().player();
   if(!v->IsUint() || v->GetUint()>=world->npcCount())
     return nullptr;
-  return world->npcById(v->GetUint());
+  auto npc = world->npcById(v->GetUint());
+  auto pl  = Gothic::inst().player();
+  if(npc!=nullptr && pl!=nullptr && sightOnly() && !canSee(*pl, *npc))
+    throw McpServer::Refusal("the player can't see that NPC from here (tool set " +
+                             std::string(McpServer::tierName(server.tier())) + ": only what is on screen)");
+  return npc;
   }
 
 void McpGameTools::getInventory(McpServer::Call& c) {
   auto world = Gothic::inst().world();
+  if(sightOnly() && c.arg("npc")!=nullptr)
+    return c.error("with the tool set " + std::string(McpServer::tierName(server.tier())) +
+                   " only the player's inventory is shown; others are seen when looting or trading");
   auto npc   = npcArg(c, "npc");
   if(world==nullptr || npc==nullptr)
     return c.error("no such NPC, or game is not running");
@@ -851,10 +989,31 @@ void McpGameTools::onPrint(std::string_view s) {
   messages.emplace_back(s);
   if(messages.size()>MaxMessages)
     messages.pop_front();
+
+  // DialogMenu keeps the last 3 Print lines and scrolls one out every 1.5 s
+  if(s.empty())
+    return;
+  size_t prints = 0;
+  for(auto i=shown.rbegin(); i!=shown.rend();) {
+    if(i->x<0 && ++prints>=3) {
+      i = decltype(i)(shown.erase(std::next(i).base()));
+      continue;
+      }
+    ++i;
+    }
+  shown.push_back(Shown{std::string(s), Application::tickCount()+4500});
   }
 
-void McpGameTools::onPrintScreen(std::string_view s, int, int, int, const GthFont&) {
-  onPrint(s);
+void McpGameTools::onPrintScreen(std::string_view s, int x, int y, int time, const GthFont&) {
+  messageSeq++;
+  messages.emplace_back(s);
+  if(messages.size()>MaxMessages)
+    messages.pop_front();
+
+  // DialogMenu replaces a PrintScreen at the same position and shows it for 'time' seconds
+  if(x>=0 && y>=0)
+    shown.erase(std::remove_if(shown.begin(), shown.end(), [&](const Shown& m){ return m.x==x && m.y==y; }), shown.end());
+  shown.push_back(Shown{std::string(s), Application::tickCount()+uint64_t(std::max(time, 0))*1000, std::max(x, 0), std::max(y, 0)});
   }
 
 std::string McpGameTools::keyName(const Key& k) {
@@ -990,6 +1149,7 @@ void McpGameTools::turn(McpServer::Call& c) {
     pl->setDirection(pl->rotation() + float(v->GetDouble()));
     }
   else if(auto a = c.arg("angle"); a!=nullptr && a->IsNumber()) {
+    needMap("an absolute angle");
     pl->setDirection(float(a->GetDouble()));
     }
   else if(c.arg("npc")!=nullptr) {
@@ -999,6 +1159,7 @@ void McpGameTools::turn(McpServer::Call& c) {
     pl->setDirection(npc->position()-pl->position());
     }
   else if(c.arg("x")!=nullptr && c.arg("z")!=nullptr) {
+    needMap("turning to coordinates");
     const Vec3 to(float(c.num("x", 0)), 0, float(c.num("z", 0)));
     pl->setDirection(to-pl->position());
     }
@@ -1007,7 +1168,9 @@ void McpGameTools::turn(McpServer::Call& c) {
     }
   const float r = std::remainder(pl->rotation(), 360.f);
   pl->setDirection(r);
-  c.text(string_frm("rotation: ", int(std::lround(r))));
+  if(knowsMap())
+    c.text(string_frm("rotation: ", int(std::lround(r)))); else
+    c.text("turned");
   }
 
 void McpGameTools::mouseMove(McpServer::Call& c) {
@@ -1103,44 +1266,28 @@ void McpGameTools::wait(McpServer::Call& c) {
     };
   }
 
-void McpGameTools::readLog(McpServer::Call& c) {
-  const size_t lines = size_t(std::clamp(c.num("lines", 50), 1.0, 1000.0));
-  std::string  out;
-  for(auto& l:McpServer::logTail(lines, c.str("filter"))) {
-    out += gameText(l);
-    out += '\n';
-    }
-  c.text(out.empty() ? std::string("(empty)") : out);
-  }
-
-void McpGameTools::callStats(McpServer::Call& c) {
-  auto st = server.callStats();
-  std::stable_sort(st.begin(), st.end(), [](const McpServer::ToolStats& a, const McpServer::ToolStats& b) {
-    return a.calls>b.calls;
-    });
-
-  rapidjson::StringBuffer buf;
-  JsonWriter              w(buf);
-  uint32_t                total = 0;
-  w.StartObject();
-  w.Key("toolSet");
-  w.String(McpServer::tierName(server.tier()));
-  w.Key("tools");
-  w.StartArray();
-  for(auto& i:st) {
-    w.StartObject();
-    w.Key("name");   w.String(i.name.c_str());
-    w.Key("calls");  w.Uint(i.calls);
-    w.Key("errors"); w.Uint(i.errors);
-    w.Key("timeMs"); w.Uint64(i.timeMs);
-    w.EndObject();
-    total += i.calls;
-    }
-  w.EndArray();
-  w.Key("totalCalls");
-  w.Uint(total);
-  w.EndObject();
-  c.text(std::string_view(buf.GetString(), buf.GetSize()));
+void McpGameTools::lowerTools(McpServer::Call& c) {
+  using Tier = McpServer::Tier;
+  const auto name = c.str("set");
+  Tier       t    = Tier::All;
+  if(name=="input")
+    t = Tier::Input;
+  else if(name=="assist")
+    t = Tier::Assist;
+  else if(name=="inspect")
+    t = Tier::Inspect;
+  else
+    return c.error("'set' must be input, assist or inspect");
+  const Tier cur = server.tier();
+  if(t>cur)
+    return c.error(std::string("the tool set can only be lowered; it is ") + McpServer::tierName(cur));
+  if(t==cur)
+    return c.text(std::string("the tool set already is ") + McpServer::tierName(cur));
+  server.setMaxTier(t);
+  if(t!=Tier::All && Gothic::inst().isMarvinEnabled())
+    Gothic::inst().setMarvinEnabled(false);
+  c.text(std::string("tool set lowered from ") + McpServer::tierName(cur) + " to " + McpServer::tierName(t) +
+         " for the rest of this run; list the tools again");
   }
 
 // collects waypoints through the nearest-point search: a filter that rejects every point sees all of them
@@ -1160,6 +1307,7 @@ void McpGameTools::findWaypoints(McpServer::Call& c) {
   auto pl    = Gothic::inst().player();
   if(world==nullptr || pl==nullptr)
     return c.error("no world: game is not running");
+  needMap("find_waypoints");
 
   const auto   filter  = c.str("name");
   const bool   hasPos  = c.arg("x")!=nullptr && c.arg("z")!=nullptr;
@@ -1198,6 +1346,7 @@ void McpGameTools::findWaypoints(McpServer::Call& c) {
 auto McpGameTools::targetWaypoint(McpServer::Call& c, std::string& err) -> const WayPoint* {
   auto world = Gothic::inst().world();
   if(auto name = c.str("waypoint"); !name.empty()) {
+    needMap("a waypoint name");
     auto wp = world->findPoint(name);
     if(wp==nullptr)
       err = "no such waypoint: " + std::string(name);
@@ -1227,6 +1376,8 @@ auto McpGameTools::targetWaypoint(McpServer::Call& c, std::string& err) -> const
       }
     return world->findWayPoint(mob->position());
     }
+  if(c.arg("x")!=nullptr && c.arg("z")!=nullptr)
+    needMap("a target given by coordinates");
   if(c.arg("x")!=nullptr && c.arg("y")!=nullptr && c.arg("z")!=nullptr)
     return world->findWayPoint(Vec3(float(c.num("x", 0)), float(c.num("y", 0)), float(c.num("z", 0))));
   if(c.arg("x")!=nullptr && c.arg("z")!=nullptr) {
@@ -1251,6 +1402,7 @@ void McpGameTools::pathTo(McpServer::Call& c) {
   auto pl    = Gothic::inst().player();
   if(world==nullptr || pl==nullptr)
     return c.error("no world: game is not running");
+  needMap("path_to");
 
   std::string err;
   auto        end = targetWaypoint(c, err);
@@ -1358,8 +1510,13 @@ void McpGameTools::walkTo(McpServer::Call& c) {
       if(stop)
         pl->clearAiQueue();
       auto p = pl->position();
-      string_frm msg(why, " (target ", target, ", position ", int(p.x), " ", int(p.y), " ", int(p.z), ")");
-      c.text(gameText(msg));
+      if(knowsMap()) {
+        string_frm msg(why, " (target ", target, ", position ", int(p.x), " ", int(p.y), " ", int(p.z), ")");
+        c.text(gameText(msg));
+        } else {
+        string_frm msg(why, " (target ", target, ")");
+        c.text(gameText(msg));
+        }
       return true;
       };
 
@@ -1412,9 +1569,12 @@ void McpGameTools::listItems(McpServer::Call& c) {
   const size_t limit  = size_t(std::max(1.0, c.num("limit", 30)));
   const Vec3   at     = pl->position();
 
+  const bool sight = sightOnly();
   std::vector<std::pair<float,Item*>> found;
   world->detectItem(at, radius, [&](Item& it) {
     if(!filter.empty() && !icontains(it.displayName(), filter) && !icontains(symbolName(*world, it.clsId()), filter))
+      return;
+    if(sight && !canSee(*pl, it))
       return;
     found.emplace_back((it.position()-at).length(), &it);
     });
@@ -1431,7 +1591,11 @@ void McpGameTools::listItems(McpServer::Call& c) {
     w.Key("instance"); writeStr(w, symbolName(*world, it->clsId()));
     w.Key("name");     writeStr(w, it->displayName());
     w.Key("count");    w.Uint64(it->count());
-    w.Key("position"); writeVec(w, it->position());
+    if(sight) {
+      w.Key("bearing"); w.Int(bearing(*pl, it->position()));
+      } else {
+      w.Key("position"); writeVec(w, it->position());
+      }
     w.Key("distance"); w.Int(int(std::lround(d)));
     w.EndObject();
     }
@@ -1444,7 +1608,12 @@ Item* McpGameTools::itemArg(McpServer::Call& c) {
   auto v     = c.arg("item");
   if(world==nullptr || v==nullptr || !v->IsUint())
     return nullptr;
-  return world->itmById(v->GetUint());
+  auto it = world->itmById(v->GetUint());
+  auto pl = Gothic::inst().player();
+  if(it!=nullptr && pl!=nullptr && sightOnly() && !canSee(*pl, *it))
+    throw McpServer::Refusal("the player can't see that item from here (tool set " +
+                             std::string(McpServer::tierName(server.tier())) + ": only what is on screen)");
+  return it;
   }
 
 void McpGameTools::takeItem(McpServer::Call& c) {
@@ -1459,7 +1628,8 @@ void McpGameTools::takeItem(McpServer::Call& c) {
     float best = 300.f;
     world->detectItem(pl->position(), best, [&](Item& i) {
       const float d = (i.position()-pl->position()).length();
-      if(d<=best && iequals(symbolName(*world, i.clsId()), inst) && pl->canSeeItem(i, true)) {
+      if(d<=best && iequals(symbolName(*world, i.clsId()), inst) && pl->canSeeItem(i, true) &&
+         (!sightOnly() || canSee(*pl, i))) {
         it   = &i;
         best = d;
         }
@@ -1527,6 +1697,8 @@ void McpGameTools::lootNpc(McpServer::Call& c) {
   const float d = (npc->position()-pl->position()).length();
   if(d>300.f)
     return c.error(string_frm("the NPC is ", int(d), " cm away; walk_to it first (within 300 cm)"));
+  if(!pl->canSeeNpc(*npc, true))
+    return c.error("the NPC is behind a wall or other obstacle");
 
   // like the ransack screen: everything the NPC doesn't wear
   const auto inst = c.str("instance");
@@ -1560,7 +1732,12 @@ Interactive* McpGameTools::mobArg(McpServer::Call& c) {
   auto v     = c.arg("mob");
   if(world==nullptr || v==nullptr || !v->IsUint())
     return nullptr;
-  return world->mobsiById(v->GetUint());
+  auto mob = world->mobsiById(v->GetUint());
+  auto pl  = Gothic::inst().player();
+  if(mob!=nullptr && pl!=nullptr && sightOnly() && !canSee(*pl, *mob))
+    throw McpServer::Refusal("the player can't see that object from here (tool set " +
+                             std::string(McpServer::tierName(server.tier())) + ": only what is on screen)");
+  return mob;
   }
 
 void McpGameTools::listMobs(McpServer::Call& c) {
@@ -1574,10 +1751,13 @@ void McpGameTools::listMobs(McpServer::Call& c) {
   const size_t limit  = size_t(std::max(1.0, c.num("limit", 30)));
   const Vec3   at     = pl->position();
 
+  const bool sight = sightOnly();
   std::vector<std::pair<float,uint32_t>> found;
   for(uint32_t i=0; auto m = world->mobsiById(i); ++i) {
     const float d = (m->position()-at).length();
     if(d>radius)
+      continue;
+    if(sight && !canSee(*pl, *m))
       continue;
     if(!filter.empty() && !icontains(m->displayName(), filter) && !icontains(m->schemeName(), filter))
       continue;
@@ -1597,13 +1777,18 @@ void McpGameTools::listMobs(McpServer::Call& c) {
     w.Key("name");     writeStr(w, m->displayName());
     w.Key("scheme");   writeStr(w, m->schemeName());
     w.Key("type");     writeStr(w, mobType(*m));
-    w.Key("position"); writeVec(w, m->position());
+    if(sight) {
+      w.Key("bearing"); w.Int(bearing(*pl, m->position()));
+      } else {
+      w.Key("position"); writeVec(w, m->position());
+      }
     w.Key("distance"); w.Int(int(std::lround(d)));
     w.Key("state");    w.Int(m->stateId());
-    if(m->isContainer() || m->isDoor()) {
+    // the player learns about locks and owners only by trying
+    if(!sight && (m->isContainer() || m->isDoor())) {
       w.Key("locked"); w.Bool(m->needToLockpick(*pl));
       }
-    if(!m->ownerName().empty()) {
+    if(!sight && !m->ownerName().empty()) {
       w.Key("owner"); writeStr(w, m->ownerName());
       }
     w.Key("inUse");    w.Bool(!m->isAvailable());
@@ -1687,7 +1872,7 @@ void McpGameTools::useMob(McpServer::Call& c) {
       std::string why;
       for(size_t i=messages.size()-std::min<size_t>(messages.size(), size_t(messageSeq-seq0)); i<messages.size(); ++i)
         why += (why.empty() ? "" : " / ") + gameText(messages[i]);
-      c.error(string_frm("nothing happened with ", name, why.empty() ? std::string(". Stand closer and face it (turn with 'x'/'z' of the object).")
+      c.error(string_frm("nothing happened with ", name, why.empty() ? std::string(". Stand closer and face it.")
                                                                       : "; the game says: " + why));
       return true;
       }

@@ -266,6 +266,13 @@ struct GameMenu::SavNameDialog : Dialog {
   bool         accepted = false;
   };
 
+bool GameMenu::showsGameTime() const {
+  for(auto& i:hItems)
+    if(i.visible && (i.name=="MENU_ITEM_DAY" || i.name=="MENU_ITEM_TIME"))
+      return true;
+  return false;
+  }
+
 GameMenu::GameMenu(MenuRoot &owner, KeyCodec& keyCodec, zenkit::DaedalusVm& vm, std::string_view menuSection, KeyCodec::Action kClose)
   :owner(owner), keyCodec(keyCodec), vm(&vm), kClose(kClose) {
   setCursorShape(CursorShape::Hidden);

@@ -49,9 +49,8 @@ class McpGameTools final {
     void saveGame    (McpServer::Call& c);
     void pause       (McpServer::Call& c);
     void wait        (McpServer::Call& c);
-    void readLog     (McpServer::Call& c);
     void mouseMove   (McpServer::Call& c);
-    void callStats   (McpServer::Call& c);
+    void lowerTools  (McpServer::Call& c);
     void findWaypoints(McpServer::Call& c);
     void pathTo      (McpServer::Call& c);
     void walkTo      (McpServer::Call& c);
@@ -72,6 +71,12 @@ class McpGameTools final {
     Interactive* mobArg(McpServer::Call& c);
     auto targetWaypoint(McpServer::Call& c, std::string& err) -> const WayPoint*;
 
+    // tool sets below inspect know only what the player can see
+    bool sightOnly() const { return server.tier()<McpServer::Tier::Inspect; }
+    // waypoint names, coordinates and routes: a map of the area in the inventory, or a set from inspect up
+    bool knowsMap() const;
+    void needMap(std::string_view what) const;
+
     void onMarvinPrint(std::string_view s);
     void onPrint      (std::string_view s);
     void onPrintScreen(std::string_view s, int x, int y, int time, const GthFont& font);
@@ -84,6 +89,13 @@ class McpGameTools final {
     std::string              marvinOut;
     std::deque<std::string>  messages;
     uint64_t                 messageSeq = 0;
+    // messages still on screen, for -mcp-tools input; pos is the screen slot of a PrintScreen (-1: Print)
+    struct Shown {
+      std::string text;
+      uint64_t    until = 0;
+      int         x = -1, y = -1;
+      };
+    std::deque<Shown>        shown;
 
     McpServer::Call*         shotCall   = nullptr;
     bool                     shotDone   = false;

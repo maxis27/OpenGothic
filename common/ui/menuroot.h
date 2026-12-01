@@ -22,6 +22,8 @@ class MenuRoot : public Tempest::Widget {
     void popMenu();
     void closeAll();
     bool isActive() const;
+    // the open menu shows the game's day and time (the log screen)
+    bool showsGameTime() const;
     void setPlayer(const Npc& pl);
     void processMusicTheme();
 

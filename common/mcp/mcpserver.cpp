@@ -35,10 +35,6 @@ using namespace Tempest;
 
 static constexpr size_t MaxHeaderSize = 64*1024;
 static constexpr size_t MaxBodySize   = 4*1024*1024;
-static constexpr size_t MaxLogLines   = 2000;
-
-static std::mutex              logSync;
-static std::deque<std::string> logLines;
 
 static std::string toJson(const rapidjson::Value& v) {
   rapidjson::StringBuffer                    buf;
@@ -190,7 +186,8 @@ void McpServer::addTool(Tool t) {
 
 auto McpServer::tierName(Tier t) -> const char* {
   switch(t) {
-    case Tier::Input: return "input";
+    case Tier::Input:   return "input";
+    case Tier::Assist:  return "assist";
     case Tier::Inspect: return "inspect";
     case Tier::All:     return "all";
     }
@@ -208,7 +205,7 @@ bool McpServer::start() {
       auto& a = d.GetAllocator();
       d.AddMember("time",    jsonStr(localTime(), a), a);
       d.AddMember("event",   "start", a);
-      d.AddMember("tools",   rapidjson::StringRef(tierName(maxTier)), a);
+      d.AddMember("tools",   rapidjson::StringRef(tierName(tier())), a);
       d.AddMember("port",    int(listenPort), a);
       const auto line = toJson(d) + "\n";
       std::fwrite(line.data(), 1, line.size(), callLog);
@@ -272,9 +269,14 @@ void McpServer::poll() {
         if(t==tools.end())
           c->error("unknown tool: " + c->tool);
         else if(!isOffered(*t))
-          c->error("tool " + c->tool + " is not available: the game was started with -mcp-tools " + tierName(maxTier));
+          c->error("tool " + c->tool + " is not available with the tool set " + tierName(tier()) +
+                   " (input < assist < inspect < all; see -mcp-tools and lower_tools)");
         else
           t->run(*c);
+        }
+      catch(const Refusal& e) {
+        c->pending = nullptr;
+        c->error(e.what());
         }
       catch(const std::exception& e) {
         c->pending = nullptr;
@@ -311,16 +313,6 @@ void McpServer::poll() {
 void McpServer::finishCall(const Call& c, uint64_t now) {
   const uint64_t timeMs = now>=c.startTime ? now-c.startTime : 0;
 
-  auto st = std::find_if(stats.begin(), stats.end(), [&](const ToolStats& s){ return s.name==c.tool; });
-  if(st==stats.end()) {
-    stats.push_back(ToolStats{c.tool});
-    st = stats.end()-1;
-    }
-  st->calls++;
-  st->timeMs += timeMs;
-  if(c.isError)
-    st->errors++;
-
   if(callLog==nullptr)
     return;
 
@@ -350,25 +342,6 @@ void McpServer::finishCall(const Call& c, uint64_t now) {
   const auto line = toJson(d) + "\n";
   std::fwrite(line.data(), 1, line.size(), callLog);
   std::fflush(callLog);
-  }
-
-void McpServer::pushLog(std::string_view line) {
-  std::lock_guard<std::mutex> guard(logSync);
-  logLines.emplace_back(line);
-  if(logLines.size()>MaxLogLines)
-    logLines.pop_front();
-  }
-
-auto McpServer::logTail(size_t count, std::string_view filter) -> std::vector<std::string> {
-  std::lock_guard<std::mutex> guard(logSync);
-  std::vector<std::string> ret;
-  for(auto i=logLines.rbegin(); i!=logLines.rend() && ret.size()<count; ++i) {
-    if(!filter.empty() && i->find(filter)==std::string::npos)
-      continue;
-    ret.push_back(*i);
-    }
-  std::reverse(ret.begin(), ret.end());
-  return ret;
   }
 
 void McpServer::threadFunc() {

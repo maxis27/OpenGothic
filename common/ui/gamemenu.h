@@ -26,6 +26,8 @@ class GameMenu : public Tempest::Widget {
     void resetVm(zenkit::DaedalusVm* vm);
 
     void setPlayer(const Npc& pl);
+    // the menu shows the game's day and time (the log screen)
+    bool showsGameTime() const;
 
     void onKeyboard(KeyCodec::Action k);
     void onBeginTouch(Tempest::Point pos);
