@@ -3,6 +3,7 @@
 #include <Tempest/Application>
 #include <Tempest/Log>
 #include <Tempest/MemWriter>
+#include <Tempest/SystemApi>
 #include <Tempest/TextCodec>
 
 #include <rapidjson/stringbuffer.h>
@@ -1088,18 +1089,40 @@ bool McpGameTools::parseKey(std::string_view name, Key& k) const {
   return false;
   }
 
+namespace {
+// Tempest's input dispatch is protected; it is what the OS window feeds real input into.
+// Going through it (instead of calling MainWindow's handlers) delivers keys to overlays and
+// the focused widget first, e.g. the save-name dialog, exactly like a physical key press.
+struct InputDispatch : Tempest::SystemApi {
+  static void keyDown  (Tempest::Window& w, KeyEvent& e, uint32_t code) { SystemApi::dispatchKeyDown(w, e, code); }
+  static void keyUp    (Tempest::Window& w, KeyEvent& e, uint32_t code) { SystemApi::dispatchKeyUp  (w, e, code); }
+  static void mouseDown(Tempest::Window& w, MouseEvent& e)              { SystemApi::dispatchMouseDown(w, e); }
+  static void mouseUp  (Tempest::Window& w, MouseEvent& e)              { SystemApi::dispatchMouseUp  (w, e); }
+  };
+}
+
 void McpGameTools::keyEvent(const Key& k, bool down) {
   if(k.button!=Event::ButtonNone) {
     MouseEvent e(owner.w()/2, owner.h()/2, k.button, Event::M_NoModifier, 0, 0, down ? Event::MouseDown : Event::MouseUp);
     if(down)
-      owner.mouseDownEvent(e); else
-      owner.mouseUpEvent(e);
+      InputDispatch::mouseDown(owner, e); else
+      InputDispatch::mouseUp(owner, e);
     return;
     }
-  KeyEvent e(k.key, Event::M_NoModifier, down ? Event::KeyDown : Event::KeyUp);
+  // a scan code of our own per key, apart from real ones: the dispatcher pairs key up with key down by it
+  const uint32_t scancode = 0x10000u + uint32_t(k.key);
+  // the character a keyboard sends with the key: text fields (the save name) read it
+  uint32_t ch = 0;
+  if(Event::K_A<=k.key && k.key<=Event::K_Z)
+    ch = uint32_t('a' + (k.key-Event::K_A));
+  else if(Event::K_0<=k.key && k.key<=Event::K_9)
+    ch = uint32_t('0' + (k.key-Event::K_0));
+  else if(k.key==Event::K_Space)
+    ch = ' ';
+  KeyEvent e(k.key, ch, Event::M_NoModifier, down ? Event::KeyDown : Event::KeyUp);
   if(down)
-    owner.keyDownEvent(e); else
-    owner.keyUpEvent(e);
+    InputDispatch::keyDown(owner, e, scancode); else
+    InputDispatch::keyUp(owner, e, scancode);
   }
 
 void McpGameTools::pressKeys(McpServer::Call& c) {
