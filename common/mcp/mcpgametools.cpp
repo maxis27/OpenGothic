@@ -1111,7 +1111,15 @@ void McpGameTools::keyEvent(const Key& k, bool down) {
     }
   // a scan code of our own per key, apart from real ones: the dispatcher pairs key up with key down by it
   const uint32_t scancode = 0x10000u + uint32_t(k.key);
-  KeyEvent e(k.key, Event::M_NoModifier, down ? Event::KeyDown : Event::KeyUp);
+  // the character a keyboard sends with the key: text fields (the save name) read it
+  uint32_t ch = 0;
+  if(Event::K_A<=k.key && k.key<=Event::K_Z)
+    ch = uint32_t('a' + (k.key-Event::K_A));
+  else if(Event::K_0<=k.key && k.key<=Event::K_9)
+    ch = uint32_t('0' + (k.key-Event::K_0));
+  else if(k.key==Event::K_Space)
+    ch = ' ';
+  KeyEvent e(k.key, ch, Event::M_NoModifier, down ? Event::KeyDown : Event::KeyUp);
   if(down)
     InputDispatch::keyDown(owner, e, scancode); else
     InputDispatch::keyUp(owner, e, scancode);
