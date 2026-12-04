@@ -84,7 +84,7 @@ GameSession::GameSession(std::string file) {
   vm->initDialogs();
   Gothic::inst().setLoadingProgress(70);
 
-  const bool testMode=false;
+  const bool testMode = false;
   if(!testMode)
     initScripts(true);
 
