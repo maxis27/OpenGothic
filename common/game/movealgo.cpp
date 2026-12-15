@@ -2,9 +2,11 @@
 
 #include <Tempest/Log>
 
+#include "utils/versioninfo.h"
 #include "world/objects/npc.h"
 #include "world/objects/interactive.h"
 #include "world/world.h"
+#include "gamesession.h"
 #include "serialize.h"
 
 const float   MoveAlgo::closeToPointThreshold = 40;
@@ -259,12 +261,12 @@ bool MoveAlgo::implTick(uint64_t dt, MvFlags moveFlg) {
   float dY      = pos.y-ground;
 
   if(canFlyOverWater() && ground<water) {
-    dY      = pos.y-water;
+    dY = pos.y - water;
     // onGound = false;
     //NOTE: should disable slide
     }
   else if(std::isfinite(water) && ground+chest<water && npc.hasSwimAnimations() && !dead) {
-    dY      = std::min((pos.y+chest)-water, stickThreshold);
+    dY = std::min((pos.y + chest) - water, stickThreshold);
     }
 
   if(dp==Tempest::Vec3() && pos.y==ground && state!=Jump && state!=Slide)
@@ -278,8 +280,10 @@ bool MoveAlgo::implTick(uint64_t dt, MvFlags moveFlg) {
 
   // jump animation
   if(state==Jump) {
-    if(gValid && dY<0) {
+    if(gValid && dY<0 && npc.owner.gameSession().version().game==1) {
+      // use this only for G1
       npc.tryMove(Tempest::Vec3(0,-dY,0));
+      setState(Run);
       }
 
     if(npc.isJumpAnim()) {
@@ -863,7 +867,7 @@ void MoveAlgo::assertStateChange(State f) {
       assert(f==Run);
       break;
     case InWater:
-      assert(f==Run || f==Slide || f==Jump || f==JumpUp || f==Swim || f==Dive);
+      assert(f==Run || f==Slide || f==Jump || f==JumpUp || f==ClimbUp || f==Swim || f==Dive);
       break;
     case Swim:
       assert(f==Run || f==InAir || f==InWater || f==Dive);
@@ -925,13 +929,16 @@ void MoveAlgo::onMoveFailed(const Tempest::Vec3& dp, const DynamicWorld::Collisi
   const float stp     = speed*float(dt)/1000.f;
   const float val     = Tempest::Vec3::dotProduct(ortho,info.normal);
   const bool  forward = isForward(dp);
-  const bool  bump    = checkLastBounce();
+  const bool  bump    = checkLastBounce() && (npc.processPolicy()!=NpcProcessPolicy::AiFar2 || npc.moveHint()!=Npc::GT_No);
 
   if(info.vob!=nullptr && forward && npc.interactive()!=info.vob) {
     npc.setDetectedMob(info.vob);
     npc.perceptionProcess(npc,nullptr,0,PERC_MOVEMOB);
-    if(npc.moveHint()==Npc::GT_No)
-      return;
+    }
+
+  if(npc.moveHint() == Npc::GT_No && npc.processPolicy() > NpcProcessPolicy::AiNormal) {
+    // far away interactions. Normally causes issues if npc's have spawns close to one another
+    return;
     }
 
   if(forward && !info.preFall && npc.currentTarget==info.npc && npc.bodyStateMasked()==BS_HIT) {
@@ -945,7 +952,7 @@ void MoveAlgo::onMoveFailed(const Tempest::Vec3& dp, const DynamicWorld::Collisi
     lastBounce = npc.world().tickCount();
     if(info.npc!=nullptr)
       lastBounce += 800; else
-      lastBounce += 750;
+      lastBounce += 1500;
     }
 
   if(std::abs(val)>=threshold && !info.preFall && bump) {
@@ -954,7 +961,7 @@ void MoveAlgo::onMoveFailed(const Tempest::Vec3& dp, const DynamicWorld::Collisi
     for(int i=5; i<=35; i+=5) {
       for(float angle:{float(i),-float(i)}) {
         applyRotation(corr,dp,float(angle*M_PI)/180.f);
-        if(npc.testMove(corr)) {
+        if(npc.testMove(npc.position()+corr)) {
           if(forward)
             npc.setDirection(npc.rotation()+angle);
           return;
@@ -1048,7 +1055,8 @@ float MoveAlgo::waterRay(const Tempest::Vec3& pos) const {
   }
 
 void MoveAlgo::rayMain(const Tempest::Vec3& pos) const {
-  if(std::fabs(cache.x-pos.x)>eps || std::fabs(cache.y-pos.y)>eps || std::fabs(cache.z-pos.z)>eps) {
+  // a mover (elevator) can move the ground under a standing npc, so don't reuse the cached ray
+  if(cache.movable || std::fabs(cache.x-pos.x)>eps || std::fabs(cache.y-pos.y)>eps || std::fabs(cache.z-pos.z)>eps) {
     float threshold = npc.physic.groundOffset() + 1.f;
     float dy        = threshold+100;  // 1 meter extra offset
     if(fall.speed.y<0 || false)

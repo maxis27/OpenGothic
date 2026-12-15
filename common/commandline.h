@@ -32,24 +32,24 @@ class CommandLine {
     std::u16string_view modPath() const { return gmod; }
     std::u16string      nestedPath(const std::initializer_list<const char16_t*> &name, Tempest::Dir::FileType type) const;
 
-    bool                isDevMode()        const { return devmode;      }
-    bool                isValidationMode() const { return isDebug;      }
-    bool                isWindowMode()     const { return isWindow;     }
-    bool                isRayQuery()       const { return isRQuery;     }
-    GiMethod            isRtGi()           const { return isGi;         }
-    bool                isMeshShading()    const { return isMeshSh;     }
-    bool                isBindless()       const { return isBindlessSh; }
-    bool                isVirtualShadow()  const { return isVsm;        }
-    bool                isSoftwareShadow() const { return isRtSm;       }
-    bool                doStartMenu()      const { return !noMenu;      }
-    Benchmark           isBenchmarkMode()  const { return isBenchmark;  }
-    bool                doForceG1()        const { return forceG1;      }
-    bool                doForceG2()        const { return forceG2;      }
-    bool                doForceG2NR()      const { return forceG2NR;    }
-    bool                aaPreset()         const { return aaPresetId;   }
-    std::string_view    defaultSave()      const { return saveDef;    }
-    uint16_t            mcpPort()          const { return mcp;        }
-    std::string_view    mcpTools()         const { return mcpToolSet; }
+    bool                isDevMode()         const { return devmode;      }
+    bool                isValidationMode()  const { return isDebug;      }
+    bool                isWindowMode()      const { return isWindow;     }
+    bool                isRayQuery()        const { return isRQuery;     }
+    GiMethod            isRtGi()            const { return isGi;         }
+    bool                isMeshShading()     const { return isMeshSh;     }
+    bool                isBindless()        const { return isBindlessSh; }
+    ShadowMethod        isShadowsEnabled()  const { return shadowEnable; }
+    ShadowMethod        isShadowsDisabled() const { return shadowDisable; }
+    bool                doStartMenu()       const { return !noMenu;      }
+    Benchmark           isBenchmarkMode()   const { return isBenchmark;  }
+    bool                doForceG1()         const { return forceG1;      }
+    bool                doForceG2()         const { return forceG2;      }
+    bool                doForceG2NR()       const { return forceG2NR;    }
+    bool                aaPreset()          const { return aaPresetId;   }
+    std::string_view    defaultSave()       const { return saveDef;      }
+    uint16_t            mcpPort()           const { return mcp;          }
+    std::string_view    mcpTools()          const { return mcpToolSet;   }
 
     std::string         wrldDef;
 
@@ -61,27 +61,27 @@ class CommandLine {
     std::u16string      gscript;
     std::u16string      gcutscene;
     std::string         saveDef;
-    uint16_t            mcp          = 0;
-    std::string         mcpToolSet   = "all";
-    bool                devmode      = false;
-    bool                noMenu       = false;
-    Benchmark           isBenchmark  = Benchmark::None;
-    bool                isWindow     = false;
-    bool                isDebug      = false;
+    uint16_t            mcp           = 0;
+    std::string         mcpToolSet    = "all";
+    bool                devmode       = false;
+    bool                noMenu        = false;
+    Benchmark           isBenchmark   = Benchmark::None;
+    bool                isWindow      = false;
+    bool                isDebug       = false;
 #if defined(__OSX__) || defined(__ANDROID__)
-    bool                isRQuery     = false;
-    bool                isMeshSh     = false;
+    bool                isRQuery      = false;
+    bool                isMeshSh      = false;
 #else
-    bool                isRQuery     = true;
-    bool                isMeshSh     = true;
+    bool                isRQuery      = true;
+    bool                isMeshSh      = true;
 #endif
-    bool                isBindlessSh = true;
-    bool                isVsm        = false;
-    bool                isRtSm       = false;
-    GiMethod            isGi         = GiMethod::None;
-    bool                forceG1      = false;
-    bool                forceG2      = false;
-    bool                forceG2NR    = false;
-    uint32_t            aaPresetId = 0;
-  };
+    bool                isBindlessSh  = true;
+    GiMethod            isGi          = GiMethod::None;
+    ShadowMethod        shadowEnable  = ShadowMethod::None;
+    ShadowMethod        shadowDisable = ShadowMethod::None;
+    bool                forceG1       = false;
+    bool                forceG2       = false;
+    bool                forceG2NR     = false;
+    uint32_t            aaPresetId    = 0;
+    };
 
