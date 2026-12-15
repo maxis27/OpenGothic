@@ -88,7 +88,6 @@ class World final {
     WayPath              wayTo(const Npc& pos,const WayPoint& end) const;
 
     WorldView*           view()     const { return wview.get();    }
-    WorldSound*          sound()          { return &wsound;        }
     DynamicWorld*        physic()   const { return wdynamic.get(); }
     GlobalEffects*       globalFx() const { return globFx.get();   }
 
@@ -339,13 +338,15 @@ class World final {
     void                 sendImmediatePerc(Npc& self, Npc& other, Npc& victim, Item& item, int32_t perc);
 
     bool                 isInSfxRange(const Tempest::Vec3& pos) const;
+    bool                 canSeeSoundSource(const Tempest::Vec3& pos) const;
     bool                 isInPfxRange(const Tempest::Vec3& pos) const;
 
-    void                 addDlgSound(std::string_view s, const Tempest::Vec3& pos, float range, uint64_t &timeLen);
+    void                 addDlgSound(const Tempest::Sound& snd, const Tempest::Vec3& pos, float range);
 
-    Sound                addWeaponHitEffect(Npc&         src, const Bullet* srcArrow, Npc&  reciver);
-    Sound                addWeaponBlkEffect(ItemMaterial src, ItemMaterial          reciver, const Tempest::Matrix4x4& pos);
-    Sound                addLandHitEffect  (ItemMaterial src, zenkit::MaterialGroup reciver, const Tempest::Matrix4x4& pos);
+    void                 addWeaponHitEffect(Npc& src, const Bullet* srcArrow, Npc& reciver);
+    void                 addWeaponBlkEffect(ItemMaterial src, ItemMaterial reciver, const Tempest::Matrix4x4& pos);
+    void                 addLandHitEffect  (ItemMaterial src, zenkit::MaterialGroup reciver, const Tempest::Matrix4x4& pos,
+                                            float volumeMul = 1.f);
 
     void                 addTrigger    (AbstractTrigger* trigger);
     void                 addMover      (MoveTrigger* mover);
@@ -353,6 +354,12 @@ class World final {
     void                 addStartPoint (const Tempest::Vec3& pos, const Tempest::Vec3& dir, std::string_view name);
     void                 addFreePoint  (const Tempest::Vec3& pos, const Tempest::Vec3& dir, std::string_view name);
     void                 addSound      (const zenkit::VirtualObject& vob);
+    void                 addSound      (WorldSound::SoundType type, std::string_view s, const Tempest::Vec3& pos, float range, bool freeSlot,
+                                        float volumeMul = 1.f);
+    Sound                addSound      (WorldSound::SoundType type, const Tempest::Sound& s, const Tempest::Vec3& pos, float range, bool freeSlot,
+                                        std::string_view slot, float volumeMul, bool loop);
+    Sound                addSoundHandle(WorldSound::SoundType type, std::string_view s, const Tempest::Vec3& pos, float range, bool freeSlot,
+                                        float volumeMul = 1.f);
 
     void                 invalidateVobIndex();
 
@@ -407,5 +414,6 @@ class World final {
 
     void         initScripts(bool firstTime);
 
-    Sound        addHitEffect(std::string_view src, std::string_view reciver, std::string_view scheme, const Tempest::Matrix4x4& pos);
-  };
+    void         addHitEffect(std::string_view src, std::string_view reciver, std::string_view scheme,
+                              const Tempest::Matrix4x4& pos, float volumeMul = 1.f);
+    };
