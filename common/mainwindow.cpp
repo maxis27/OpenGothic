@@ -217,6 +217,7 @@ void MainWindow::paintEvent(PaintEvent& event) {
       p.setBrush(Color(1.0));
 
       drawMsg(p);
+      world->script().drawUi(p, Rect(0, 0, w(), h()), Gothic::interfaceScale(this));
 
       auto focus = world->validateFocus(player.focus());
       paintFocus(p,focus,vp);
@@ -907,7 +908,8 @@ uint64_t MainWindow::tick() {
       rootMenu.setMainMenu();
     if(st==Gothic::LoadState::FailedSave)
       Gothic::inst().onPrint("unable to write savegame file");
-    return 0;
+    if(st!=Gothic::LoadState::Finalize)
+      return 0;
     }
   else if(st!=Gothic::LoadState::Idle) {
     if(st==Gothic::LoadState::Loading)
@@ -915,6 +917,9 @@ uint64_t MainWindow::tick() {
       rootMenu.processMusicTheme();
     return 0;
     }
+
+  if(auto* session = Gothic::inst().gameSession())
+    session->script()->setUiSize(w(), h());
 
   video.tick();
   if(video.isActive())
@@ -1267,6 +1272,7 @@ void MainWindow::render(){
       lastly - camera position
       */
     const uint64_t dt = tick();
+    Gothic::inst().tickGlobalSounds();
     updateAnimation(dt);
     tickCamera(dt);
 
@@ -1300,6 +1306,9 @@ void MainWindow::render(){
     {
     auto enc = cmd.startEncoding(device);
     renderer.draw(backbuf,enc,cmdId,uiMesh[cmdId],numMesh[cmdId],inventory,video);
+    if(Gothic::inst().isMarvinEnabled()) {
+      renderer.drawDbgCounters(enc);
+      }
     }
     sync = device.submit(cmd);
     if(mcp!=nullptr)
