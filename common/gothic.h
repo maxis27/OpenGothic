@@ -10,12 +10,12 @@
 #include <zenkit/DaedalusVm.hh>
 
 #include "game/gamesession.h"
+#include "sound/asyncsoundfx.h"
 #include "world/world.h"
 #include "ui/documentmenu.h"
 #include "ui/chapterscreen.h"
 #include "utils/versioninfo.h"
 #include "utils/inifile.h"
-#include "sound/soundfx.h"
 
 class VersionInfo;
 class CameraDefinitions;
@@ -121,18 +121,16 @@ class Gothic final {
     int          loadingProgress() const;
     void         setLoadingProgress(int v);
 
-    SoundFx*     loadSoundFx   (std::string_view name);
-    SoundFx*     loadSoundWavFx(std::string_view name);
-
     auto         loadParticleFx(std::string_view name, bool relaxed=false) -> const ParticleFx*;
     auto         loadParticleFx(const ParticleFx* base, const VisualFx::Key* key) -> const ParticleFx*;
     auto         loadVisualFx  (std::string_view name) -> const VisualFx*;
 
     void         emitGlobalSound(std::string_view   sfx);
-    void         emitGlobalSound(const SoundFx*     sfx);
     void         emitGlobalSound(const Tempest::Sound& sfx);
-
     void         emitGlobalSoundWav(std::string_view wav);
+
+    Sound        emitWorldSound(WorldSound::SoundType type, std::string_view s, const Tempest::Vec3& pos,
+                                float range, bool freeSlot, float volumeMul, World* immediate = nullptr);
 
     static auto  invCatOrder()  -> const std::vector<ItmFlags>&;
 
@@ -177,6 +175,7 @@ class Gothic final {
     void         cancelLoading();
 
     void         tick(uint64_t dt);
+    void         tickGlobalSounds();
 
     void         updateAnimation(uint64_t dt);
     void         quickSave();
@@ -210,10 +209,6 @@ class Gothic final {
     Tempest::Signal<void()>                                             onSettingsChanged;
 
     Tempest::Signal<void()>                                             onBenchmarkFinished;
-
-    std::string_view                      messageFromSvm(std::string_view id, int voice) const;
-    std::string_view                      messageByName (std::string_view id) const;
-    uint32_t                              messageTime   (std::string_view id) const;
 
     static std::u16string                 nestedPath(const std::initializer_list<const char16_t*> &name, Tempest::Dir::FileType type);
     std::unique_ptr<zenkit::DaedalusVm>   createPhoenixVm(std::string_view datFile, const ScriptLang lang = ScriptLang::NONE);
@@ -274,11 +269,7 @@ class Gothic final {
     std::unique_ptr<NetSession>             net;
     std::vector<NetProtocol::ScriptNotice>* scriptCapture = nullptr;
 
-    std::mutex                              syncSnd;
-    Tempest::SoundDevice                    sndDev;
-    std::unordered_map<std::string,SoundFx> sndFxCache;
-    std::unordered_map<std::string,SoundFx> sndWavCache;
-    std::vector<Tempest::SoundEffect>       sndStorage;
+    std::unique_ptr<AsyncSoundFx>           sndFx; // joins the worker before soundDef is destroyed
 
     std::vector<std::unique_ptr<DocumentMenu::Show>> documents;
     ChapterScreen::Show                     chapter;

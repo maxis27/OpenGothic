@@ -548,8 +548,7 @@ void Interactive::netSetState(int32_t st) {
   }
 
 void Interactive::emitSoundEffect(std::string_view sound, float range, bool freeSlot) {
-  auto sfx = ::Sound(world,::Sound::T_Regular,sound,position(),range,freeSlot);
-  sfx.play();
+  world.addSound(WorldSound::T_Regular, sound, position(), range, freeSlot);
   }
 
 std::string_view Interactive::schemeName() const {

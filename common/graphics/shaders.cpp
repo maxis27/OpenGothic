@@ -21,6 +21,24 @@ static bool hasBindless() {
   return false;
   }
 
+static ShadowMethod supportedShadowMethods() {
+  ShadowMethod ret = ShadowMethod::ShadowMap;
+  if(Shaders::isVsmSupported())
+    ret = ret | ShadowMethod::VirtualShadowMap;
+  if(Shaders::isRtsmSupported())
+    ret = ret | ShadowMethod::SoftwareRayTracing;
+  return ret;
+  }
+
+static ShadowMethod preferredShadowMethods() {
+  auto& gpu = Resources::device().properties();
+
+  ShadowMethod ret = ShadowMethod::ShadowMap;
+  if(gpu.type == DeviceType::Discrete && gpu.meshlets.meshShader && gpu.raytracing.rayQuery)
+    ret = ret | ShadowMethod::SoftwareRayTracing;
+  return ret;
+  }
+
 Shaders* Shaders::instance = nullptr;
 
 Shaders::Shaders() {
@@ -63,12 +81,19 @@ void Shaders::setupOptions() {
   opts.doRtScene        = gpu.raytracing.rayQuery && CommandLine::inst().isRayQuery();
   opts.doRayQuery       = opts.doRtScene && opts.doBindless;
   opts.doMeshShading    = gpu.meshlets.meshShader && CommandLine::inst().isMeshShading();
-  opts.doSoftwareShadow = Shaders::isRtsmSupported() && CommandLine::inst().isSoftwareShadow();
-  opts.doVirtualShadow  = Shaders::isVsmSupported()  && CommandLine::inst().isVirtualShadow();
   opts.doGi             = opts.doRayQuery ? CommandLine::inst().isRtGi() : GiMethod::None;
   opts.aaPreset         = CommandLine::inst().aaPreset();
 
-  opts.doSoftwareRT     = false;
+  const auto available = supportedShadowMethods() & ~CommandLine::inst().isShadowsDisabled();
+  const auto enabled   = CommandLine::inst().isShadowsEnabled() & available;
+  const auto useShadow = bool(enabled) ? enabled : preferredShadowMethods() & available;
+
+  if(bool(useShadow & ShadowMethod::SoftwareRayTracing))
+    opts.doShadows = ShadowMethod::SoftwareRayTracing;
+  else if(bool(useShadow & ShadowMethod::VirtualShadowMap))
+    opts.doShadows = ShadowMethod::VirtualShadowMap;
+  else
+    opts.doShadows = ShadowMethod::ShadowMap;
   }
 
 void Shaders::compileKeyShaders() {
@@ -104,6 +129,7 @@ void Shaders::compileShaders() noexcept {
   ambientLight       = ambientLightShader("ambient_light");
   ambientLightSsao   = ambientLightShader("ambient_light_ssao");
   ambientLightSurf   = ambientLightShader("ambient_light_surf");
+  drawDbgNumber      = postEffect("draw_dbg_number", RenderState::ZTestMode::Always);
 
   irradiance         = computeShader("irradiance.comp.sprv");
   cloudsLut          = computeShader("clouds_lut.comp.sprv");
@@ -202,29 +228,6 @@ void Shaders::compileShaders() noexcept {
     sh = GothicShader::get("cmaa2_deferred_color_apply_2x2.frag.sprv");
     auto fs = device.shader(sh.data,sh.len);
     cmaa2DeferredColorApply2x2 = device.pipeline(Tempest::Points,RenderState(),vs,fs);
-  }
-
-  {
-    RenderState state;
-    auto sh = GothicShader::get("gizmo.vert.sprv");
-    auto vs = device.shader(sh.data,sh.len);
-    sh = GothicShader::get("gizmo.frag.sprv");
-    auto fs = device.shader(sh.data,sh.len);
-    gizmo = device.pipeline(Triangles,state,vs,fs);
-  }
-  {
-    RenderState state;
-    state.setZTestMode    (RenderState::ZTestMode::Less);
-    state.setZWriteEnabled(true);
-    state.setBlendSource  (RenderState::BlendMode::SrcAlpha);
-    state.setBlendDest    (RenderState::BlendMode::OneMinusSrcAlpha);
-    state.setCullFaceMode (RenderState::CullMode::Front);
-
-    auto sh = GothicShader::get("light_imposter.vert.sprv");
-    auto vs = device.shader(sh.data,sh.len);
-    sh = GothicShader::get("light_imposter.frag.sprv");
-    auto fs = device.shader(sh.data,sh.len);
-    lightImposter = device.pipeline(Triangles,state,vs,fs);
   }
 
   hiZPot  = computeShader("hiz_pot.comp.sprv");
@@ -365,7 +368,7 @@ void Shaders::compileShaders() noexcept {
 
     rtsmClear       = computeShader("rtsm_clear.comp.sprv");
     rtsmPages       = computeShader("rtsm_mark_pages.comp.sprv");
-    rtsmFogPages    = computeShader("rtsm_mark_fog_pages.comp.sprv");
+    // rtsmFogPages = computeShader("rtsm_mark_fog_pages.comp.sprv");
     rtsmHiZ         = computeShader("rtsm_hiz_pages.comp.sprv");
 
     rtsmCulling     = computeShader("rtsm_culling.comp.sprv");
@@ -389,7 +392,7 @@ void Shaders::compileShaders() noexcept {
     rtsmPrimOmni     = computeShader("rtsm_omni_primitive.comp.sprv");
     rtsmRasterOmni   = computeShader("rtsm_omni_raster.comp.sprv");
 
-    rtsmRendering    = computeShader("rtsm_rendering.comp.sprv");
+    // rtsmRendering = computeShader("rtsm_rendering.comp.sprv");
     rtsmRenderingOmni= computeShader("rtsm_omni_rendering.comp.sprv");
     rtsmDbg          = postEffect("rtsm_dbg", RenderState::ZTestMode::Always);
     }
@@ -423,6 +426,10 @@ void Shaders::compileShaders() noexcept {
     sh = GothicShader::get("item.frag.sprv");
     auto fs = device.shader(sh.data,sh.len);
     inventory = device.pipeline(Triangles,state,vs,fs);
+
+    sh = GothicShader::get("item_skinned.vert.sprv");
+    vs = device.shader(sh.data,sh.len);
+    inventorySkinned = device.pipeline(Triangles,state,vs,fs);
   }
   }
 

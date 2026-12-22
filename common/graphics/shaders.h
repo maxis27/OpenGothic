@@ -25,14 +25,13 @@ class Shaders {
       };
 
     struct Options {
-      bool     doBindless        = false;
-      bool     doRtScene         = false;
-      bool     doRayQuery        = false;
-      bool     doMeshShading     = false;
-      bool     doVirtualShadow   = false;
-      bool     doSoftwareShadow  = false;
-      GiMethod doGi              = GiMethod::None;
-      uint32_t aaPreset          = 0;
+      bool         doBindless    = false;
+      bool         doRtScene     = false;
+      bool         doRayQuery    = false;
+      bool         doMeshShading = false;
+      ShadowMethod doShadows     = ShadowMethod::ShadowMap;
+      GiMethod     doGi          = GiMethod::None;
+      uint32_t     aaPreset      = 0;
 
       bool     doSoftwareRT      = false;
       uint32_t swRenderingPreset = 0;
@@ -50,6 +49,7 @@ class Shaders {
     Tempest::RenderPipeline  lights, lightsRq, lightsVsm;
     Tempest::RenderPipeline  directLight,  directLightSh, directLightRq;
     Tempest::RenderPipeline  ambientLight, ambientLightSsao, ambientLightSurf;
+    Tempest::RenderPipeline  drawDbgNumber;
 
     Tempest::ComputePipeline copyBuf;
     Tempest::ComputePipeline copyImg;
@@ -83,9 +83,6 @@ class Shaders {
     Tempest::ComputePipeline cmaa2EdgeColor2x2Presets[uint32_t(AaPreset::PRESETS_COUNT)];
     Tempest::ComputePipeline cmaa2ProcessCandidates;
     Tempest::RenderPipeline  cmaa2DeferredColorApply2x2;
-
-    // HUD
-    Tempest::RenderPipeline  gizmo, lightImposter;
 
     // HiZ
     Tempest::ComputePipeline hiZPot, hiZMip;
@@ -162,6 +159,7 @@ class Shaders {
 
     // Inventory
     Tempest::RenderPipeline  inventory;
+    Tempest::RenderPipeline  inventorySkinned;
 
     const Tempest::RenderPipeline* materialPipeline(const Material& desc, DrawCommands::Type t, PipelineType pt, bool bindless) const;
 
