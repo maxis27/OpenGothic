@@ -45,6 +45,7 @@ class Shaders {
     static bool isLightsTreeSupported();
     static bool isGi1Supported();
     static bool isGi2Supported();
+    static bool isGi3Supported();
 
     Tempest::RenderPipeline  lights, lightsRq, lightsVsm;
     Tempest::RenderPipeline  directLight,  directLightSh, directLightRq;
@@ -102,6 +103,14 @@ class Shaders {
     Tempest::ComputePipeline probeVote, probePrune, probeAlocation;
     Tempest::ComputePipeline probeTrace, probeLighting;
     Tempest::RenderPipeline  probeAmbient;
+
+    struct {
+      Tempest::ComputePipeline init, request, alloc, freeList, newProbes, clearHash, hash;
+      Tempest::ComputePipeline raycast, resolve;
+      Tempest::ComputePipeline lightingTask, lighting;
+
+      Tempest::RenderPipeline  probeDbg, finalGather;
+      } microrendering;
 
     // GI-Surf
     Tempest::RenderPipeline  surfDbg;
@@ -191,4 +200,4 @@ class Shaders {
 
     std::future<void>        deferredCompilation;
     mutable std::list<Entry> materials;
-  };
+    };
